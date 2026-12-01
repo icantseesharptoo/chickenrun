@@ -72,6 +72,8 @@ def main():
     ap.add_argument('--home-lon', type=float)
     ap.add_argument('--home-street', default='улица Акмуллы')
     ap.add_argument('--home-way', default='777451118')  # Akmulla St 76
+    # Grocery stores you can visit and work at: OSM way id, the name shown, the address shown.
+    ap.add_argument('--grocery', action='append', default=None, help='way_id|Name|Address (repeatable)')
     args = ap.parse_args()
 
     root = ET.parse(os.path.join(args.src, 'map.osm')).getroot()
@@ -219,8 +221,35 @@ def main():
 
     straight = [b for b in inds if skew(b) < 8] or inds
     work = min(straight, key=lambda b: math.dist(centroid(b['p']), town))
-    shop['k'], work['k'] = 'shop', 'work'
-    print(f"skew: shop {skew(shop):.0f} deg, depot {skew(work):.0f} deg")
+    work['k'] = 'work'
+    print(f"skew: depot {skew(work):.0f} deg")
+
+    # ---------- grocery stores at real addresses ----------
+    groceries = args.grocery or ['777449654|Magnit|40 let Pobedy St 14', '516818343|Pyaterochka|Akmulla St 7']
+    shop_list = []
+    for gi, spec in enumerate(groceries):
+        wid, gname, gaddr = spec.split('|')
+        gb = next((b for b in blds if b.get('id') == wid), None)
+        if gb is None:
+            sys.exit('no building with way id ' + wid)
+        gb['k'] = 'shop' if gi == 0 else 'shop%d' % (gi + 1)
+        # Turn square to the grid at its real size; a shop needs room for aisles, so at least 12 x 14 m.
+        p = gb['p']
+        edges = sorted((math.dist(p[i], p[(i + 1) % len(p)]) for i in range(len(p))), reverse=True)
+        L, Wd = max(edges[0], 14), max(gb['area'] / edges[0], 12)
+        cx, cz = centroid(p)
+        e = max(((p[(i + 1) % len(p)][0] - p[i][0], p[(i + 1) % len(p)][1] - p[i][1]) for i in range(len(p))), key=lambda v: math.hypot(*v))
+        if abs(e[0]) < abs(e[1]):
+            L, Wd = Wd, L
+        gb['p'] = [(cx - L / 2, cz - Wd / 2), (cx + L / 2, cz - Wd / 2), (cx + L / 2, cz + Wd / 2), (cx - L / 2, cz + Wd / 2)]
+        gb['n'] = gname
+        # Make room if the enlarged footprint now overlaps a neighbour.
+        x0_, x1_, z0_, z1_ = cx - L / 2 - 1, cx + L / 2 + 1, cz - Wd / 2 - 1, cz + Wd / 2 + 1
+        clash = [b for b in blds if b is not gb and any(x0_ <= q[0] <= x1_ and z0_ <= q[1] <= z1_ for q in b['p'] + [centroid(b['p'])])]
+        for b in clash:
+            blds.remove(b)
+        shop_list.append(dict(k=gb['k'], name=gname, addr=gaddr))
+        print(f'grocery {gname} ({gaddr}): {L:.1f} x {Wd:.1f} m at {cx:.0f},{cz:.0f} (real area {gb["area"]:.0f} m2), made room by removing {len(clash)} small buildings')
     # The mosque you can visit: the largest one, turned square to the grid at its real size and place.
     mosques = [b for b in blds if b['k'] == 'mosque']
     if mosques:
@@ -234,7 +263,7 @@ def main():
         mq['p'] = [(cx - L / 2, cz - Wd / 2), (cx + L / 2, cz - Wd / 2), (cx + L / 2, cz + Wd / 2), (cx - L / 2, cz + Wd / 2)]
         mq['visit'] = 1
         print(f'mosque to visit: {L:.1f} x {Wd:.1f} m at {cx:.0f},{cz:.0f}')
-    for b in (shop, work):
+    for b in (work,):
         xs, zs = [p[0] for p in b['p']], [p[1] for p in b['p']]
         b['p'] = [(min(xs), min(zs)), (max(xs), min(zs)), (max(xs), max(zs)), (min(xs), max(zs))]
 
@@ -304,6 +333,53 @@ def main():
     drive_end = closest_on(rs, gx, gz)
     road_name = rs[3]['n']
     roads.append(dict(t='service', n='', s='dirt', p=[(gx, gz), drive_end]))
+
+    # ---------- park: the open green block in the middle of the village ----------
+    admin = next(((centroid(b['p'])) for b in blds if b['n'] == 'Администрация'), town)
+    PS, PR = 5, 320
+    pn = 2 * PR // PS
+    px0, pz0 = admin[0] - PR, admin[1] - PR
+    occ = [[0] * pn for _ in range(pn)]
+
+    def pmark(x, z, r):
+        for i in range(int((x - r - px0) // PS), int((x + r - px0) // PS) + 1):
+            for j in range(int((z - r - pz0) // PS), int((z + r - pz0) // PS) + 1):
+                if 0 <= i < pn and 0 <= j < pn:
+                    occ[j][i] = 1
+    for b in blds:
+        for q in b['p'] + [centroid(b['p'])]:
+            pmark(q[0], q[1], 6)
+    for r in roads:
+        for i in range(len(r['p']) - 1):
+            a_, b_ = r['p'][i], r['p'][i + 1]
+            m = max(1, int(math.dist(a_, b_) / 3))
+            for t in range(m + 1):
+                pmark(a_[0] + (b_[0] - a_[0]) * t / m, a_[1] + (b_[1] - a_[1]) * t / m, ROAD_W[r['t']] / 2 + 3)
+    hgt, pbest = [0] * pn, None
+    for j in range(pn):
+        for i in range(pn):
+            hgt[i] = hgt[i] + 1 if not occ[j][i] else 0
+        stk = []
+        for i in range(pn + 1):
+            cur = hgt[i] if i < pn else 0
+            start = i
+            while stk and stk[-1][1] >= cur:
+                si, sh = stk.pop()
+                w_ = i - si
+                if w_ >= 10 and sh >= 10:
+                    rx0, rz0 = px0 + si * PS, pz0 + (j - sh + 1) * PS
+                    a2 = min(w_, 26) * min(sh, 30) * PS * PS  # bigger is better, up to about 130 x 150 m
+                    d2 = math.dist((rx0 + w_ * PS / 2, rz0 + sh * PS / 2), admin)
+                    if d2 < 260 and (pbest is None or a2 > pbest[0]):
+                        pbest = (a2, rx0, rz0, w_ * PS, sh * PS)
+                start = si
+            stk.append((start, cur))
+    park = None
+    if pbest:
+        _, rx0, rz0, rw, rh = pbest
+        rw, rh = min(rw, 130), min(rh, 150)
+        park = dict(x0=round(rx0 + 2), z0=round(rz0 + 2), x1=round(rx0 + rw - 2), z1=round(rz0 + rh - 2))
+        print('park', park, f'{rw - 4} x {rh - 4} m, centre {math.dist(((park["x0"] + park["x1"]) / 2, (park["z0"] + park["z1"]) / 2), admin):.0f} m from Administration')
 
     # ---------- airport: invented, on the most open land a few hundred metres from home ----------
     AL, AW, MIN_D, MAX_D, CELL = 380, 96, 150, 500, 100
@@ -435,6 +511,8 @@ def main():
         bridges=bridges,
         home=dict(x=x_0, z=z_0, w=LOT_W, d=LOT_D, gate=gate, street=road_name, way=args.home_way, number='76' if args.home_way == '777451118' else ''),
         airport=dict(x0=ax0, z0=az0, x1=ax1, z1=az1, side=ap_side),
+        shops=shop_list,
+        park=park,
     )
     os.makedirs(os.path.dirname(args.out) or '.', exist_ok=True)
     with open(args.out, 'w', encoding='utf-8') as f:
@@ -450,7 +528,6 @@ def main():
     print('kinds', kinds)
     print('landuse', lw, lh, 'rle', len(rle))
     print('home', data['home'], 'house area', round(home_b['area']) if home_b else '-', 'removed', [(b.get('id'), round(b['area'])) for b in removed])
-    print('shop', shop['n'], round(shop['area']), [round(v) for v in centroid(shop['p'])])
     print('work', work['n'], round(work['area']), [round(v) for v in centroid(work['p'])])
     print('bridges', bridges[:6])
     print('size KB', os.path.getsize(args.out) // 1024)

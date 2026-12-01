@@ -8,6 +8,11 @@
 
   const doors = []; // { x, y, z, along:'x'|'z', swing:±1, id, locked }
 
+  const stampOf = (cmds) => {
+    const arr = Int32Array.from(cmds);
+    return (set) => { for (let i = 0; i < arr.length; i += 4) set(arr[i], arr[i + 1], arr[i + 2], arr[i + 3]); };
+  };
+
   // ---------- Homestead at Akmulla St 76 ----------
   // Lot coordinates: u runs along the street (0..LW-1), v runs back from the street (0..LD-1). Gate on v = 0.
   const H = D.home, LW = H.w, LD = H.d;
@@ -261,12 +266,10 @@
     b.roofRise = 0; b.pitch = 0; b.top = top + 1;
   }
 
-  const shopB = W.buildings.find((b) => b.k === 'shop');
   const workB = W.buildings.find((b) => b.k === 'work');
 
-  // Shop: aisles of shelves + a counter by the door.
-  const shop = (() => {
-    const b = shopB;
+  // Grocery stores: a counter by the door, aisles of shelves, a stock room corner at the back.
+  function makeGrocery(b, meta) {
     b.h = 5;
     const A = analyse(b), d = A.door, lat = [d.dz, d.dx];
     const fixtures = new Map();
@@ -274,29 +277,48 @@
     const isInt = (i, l) => { const q = at(i, l); const c = A.cells.get(A.key(q[0], q[1])); return c && c.interior; };
     let side = 2;
     if (!isInt(3, side) || !isInt(3, side + 1)) side = -2;
-    const counterCells = [2, 3, 4].map((i) => at(i, side));
-    counterCells.forEach((q) => fixtures.set(A.key(q[0], q[1]), [B.COUNTER]));
+    [2, 3, 4].map((i) => at(i, side)).forEach((q) => fixtures.set(A.key(q[0], q[1]), [B.COUNTER]));
+    // Stock pile: the deepest spot with open floor around it.
+    let depth = 2;
+    while (isInt(depth + 1, 0)) depth++;
+    let pile = null;
+    for (let i = depth - 1; i > 6 && !pile; i--) for (const l of [-3, 3, -4, 4, -2, 2, -5, 5]) {
+      let ok = true;
+      for (let a = -1; a <= 1 && ok; a++) for (let e = -1; e <= 1; e++) if (!isInt(i + a, l + e)) { ok = false; break; }
+      if (ok) { pile = [i, l]; break; }
+    }
+    if (!pile) pile = [Math.max(3, depth - 1), 0];
+    const pileCell = at(pile[0], pile[1]);
+    fixtures.set(A.key(pileCell[0], pileCell[1]), [B.CRATE, B.CRATE]);
+    const nearPile = (i, l) => Math.abs(i - pile[0]) <= 2 && Math.abs(l - pile[1]) <= 2;
+    const shelves = [];
     for (const c of A.list) {
       if (!c.interior) continue;
       const rx = c.x - d.x, rz = c.z - d.z;
       const i = rx * d.dx + rz * d.dz, l = rx * lat[0] + rz * lat[1];
-      if (i < 7) continue;
+      if (i < 7 || nearPile(i, l)) continue;
       const allInt = [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([a, e]) => { const n = A.cells.get(A.key(c.x + a, c.z + e)); return n && n.interior; });
       if (!allInt) continue;
-      if (((l % 4) + 4) % 4 === 2 && ((i % 12) + 12) % 12 !== 6) fixtures.set(A.key(c.x, c.z), [B.SHELF, B.SHELF]);
+      if (((l % 4) + 4) % 4 === 2 && ((i % 12) + 12) % 12 !== 6) { fixtures.set(A.key(c.x, c.z), [B.SHELF, B.SHELF]); shelves.push({ x: c.x, z: c.z, i, l }); }
     }
     makeInterior(b, A, fixtures, B.FLOOR_TILE);
-    const q = at(3, side);
-    const sgn = Math.sign(side);
-    const r = at(3, side + sgn);
+    // Six shelves to restock, spread through the store, nearest first.
+    shelves.sort((p, q) => p.i - q.i || p.l - q.l);
+    const pick = [];
+    for (let k = 0; k < 6 && shelves.length; k++) pick.push(shelves[Math.floor(((k + 0.5) / 6) * shelves.length)]);
+    const q = at(3, side), sgn = Math.sign(side), r = at(3, side + sgn);
     return {
-      b, door: d, y: b.base,
+      b, k: b.k, name: meta.name, addr: meta.addr, door: d, y: b.base,
       counter: new THREE.Vector3(q[0] + 0.5, b.base + 1, q[1] + 0.5),
       cashier: new THREE.Vector3(r[0] + 0.5, b.base, r[1] + 0.5),
       cashierYaw: Math.atan2(lat[0] * sgn, lat[1] * sgn), // faces the counter
       entrance: new THREE.Vector3(d.x + 0.5 - d.dx * 3, b.base, d.z + 0.5 - d.dz * 3),
+      pile: new THREE.Vector3(pileCell[0] + 0.5, b.base + 1, pileCell[1] + 0.5),
+      shelfSpots: pick.map((s) => new THREE.Vector3(s.x + 0.5, b.base + 1, s.z + 0.5)),
     };
-  })();
+  }
+  const groceries = (D.shops || []).map((meta) => { const b = W.buildings.find((x) => x.k === meta.k); return b ? makeGrocery(b, meta) : null; }).filter(Boolean);
+  const shop = groceries[0];
 
   // Workplace: a town-centre parcel depot with a crate pile, a pallet to stack on, a time clock.
   const work = (() => {
@@ -376,10 +398,6 @@
     const along = side === 'n' || side === 's' ? 'x' : 'z';
     return { toW, pos, dirU, along };
   }
-  const stampOf = (cmds) => {
-    const arr = Int32Array.from(cmds);
-    return (set) => { for (let i = 0; i < arr.length; i += 4) set(arr[i], arr[i + 1], arr[i + 2], arr[i + 3]); };
-  };
   function buildAirport(id, rect, side, title) {
     const F = makeFrame(side, rect.x0, rect.z0, rect.x1, rect.z1, W.TOP);
     const c = [];
@@ -518,6 +536,69 @@
     };
   })();
 
+  // ---------- Park in the middle of the village ----------
+  // Paths, a fountain, a war memorial obelisk (as on many village squares), benches, lamps, flower beds and trees.
+  const park = (() => {
+    const R = D.park;
+    if (!R) return null;
+    const cx = (R.x0 + R.x1) / 2, cz = (R.z0 + R.z1) / 2, hw = (R.x1 - R.x0) / 2, hd = (R.z1 - R.z0) / 2;
+    const cmds2 = [];
+    const P = (x, y, z, id) => cmds2.push(Math.floor(x), W.TOP + y, Math.floor(z), id);
+    const path = (ax, az, bx, bz, w) => W.addFlat({ ax, az, bx, bz, w, layer: 'road_gravel', tier: 'gravel' });
+    // Main cross paths, a ring round the fountain, and a path all round the edge.
+    path(R.x0, cz, R.x1, cz, 4); path(cx, R.z0, cx, R.z1, 4);
+    const ring = 14;
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * 6.2832, b2 = ((k + 1) / 16) * 6.2832;
+      path(cx + Math.cos(a) * ring, cz + Math.sin(a) * ring, cx + Math.cos(b2) * ring, cz + Math.sin(b2) * ring, 3.4);
+    }
+    W.addFlat({ ax: cx - 9, az: cz, bx: cx + 9, bz: cz, w: 18, layer: 'pad_concrete', tier: 'pad' });
+    const inset = 3;
+    path(R.x0 + inset, R.z0 + inset, R.x1 - inset, R.z0 + inset, 3); path(R.x0 + inset, R.z1 - inset, R.x1 - inset, R.z1 - inset, 3);
+    path(R.x0 + inset, R.z0 + inset, R.x0 + inset, R.z1 - inset, 3); path(R.x1 - inset, R.z0 + inset, R.x1 - inset, R.z1 - inset, 3);
+    // Fountain: solid rim and basin (the water and stone are meshes made in game.js).
+    for (let x = -4; x <= 4; x++) for (let z = -4; z <= 4; z++) if (Math.hypot(x + 0.5, z + 0.5) < 4.2) P(cx + x, 0, cz + z, B.INVIS);
+    // Memorial obelisk on the north path, in its own little square.
+    const mz = R.z0 + Math.min(22, hd * 0.45);
+    W.addFlat({ ax: cx - 5, az: mz, bx: cx + 5, bz: mz, w: 10, layer: 'pad_concrete', tier: 'pad' });
+    for (let x = -1; x <= 0; x++) for (let z = -1; z <= 0; z++) for (let y = 0; y < 3; y++) P(cx + x + 0.5, y, mz + z + 0.5, B.INVIS);
+    // Flower beds in the four quarters, round the memorial and along the paths.
+    const bed = (x0, z0, w, d, kind) => {
+      for (let x = 0; x < w; x++) for (let z = 0; z < d; z++) {
+        P(x0 + x, -1, z0 + z, B.SOIL);
+        const r = W.hash(Math.floor(x0 + x) * 7, Math.floor(z0 + z) * 3);
+        P(x0 + x, 0, z0 + z, kind === 'mix' ? (r < 0.33 ? B.FLOWER_YELLOW : r < 0.66 ? B.FLOWER_WHITE : B.FLOWER_BLUE) : kind);
+      }
+    };
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) bed(cx + sx * (ring + 6) - 2, cz + sz * (ring + 6) - 2, 4, 4, 'mix');
+    bed(cx - 4, mz + 3, 8, 1, B.FLOWER_YELLOW); bed(cx - 4, mz - 4, 8, 1, B.FLOWER_WHITE);
+    // Benches facing the fountain and along the main paths; lamps along the paths.
+    const benches = [], lamps = [];
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * 6.2832 + 0.39, r = ring + 3.2;
+      benches.push({ x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r, yaw: Math.atan2(Math.cos(a), Math.sin(a)) }); // seat faces the fountain
+    }
+    for (let t = -1; t <= 1; t += 2) for (const f of [0.55, 0.85]) {
+      benches.push({ x: cx + t * hw * f, z: cz + 3.4, yaw: 0 }); // faces north, onto the east-west path
+      benches.push({ x: cx - 3.4, z: cz + t * hd * f, yaw: -Math.PI / 2 }); // faces east, onto the north-south path
+    }
+    for (const b of benches) for (let dx = -1; dx <= 0; dx++) P(b.x + dx * Math.cos(b.yaw) + 0.5 * Math.cos(b.yaw), 0, b.z - dx * Math.sin(b.yaw) - 0.5 * Math.sin(b.yaw), B.INVIS);
+    for (let t = -1; t <= 1; t += 2) for (const f of [0.3, 0.65, 0.95]) {
+      lamps.push({ x: cx + t * hw * f, z: cz - 2.6 }); lamps.push({ x: cx + 2.6, z: cz + t * hd * f });
+    }
+    for (let k = 0; k < 8; k++) { const a = (k / 8) * 6.2832; lamps.push({ x: cx + Math.cos(a) * (ring + 1.6), z: cz + Math.sin(a) * (ring + 1.6) }); }
+    for (const l of lamps) P(l.x, 0, l.z, B.INVIS);
+    // Trees: birches along the edge path, broad trees and poplars in the quarters.
+    for (let x = R.x0 + 7; x <= R.x1 - 7; x += 9) { W.addTree(x, R.z0 + 7, 'birch', 9 + W.hash(x, 1) * 2); W.addTree(x + 4, R.z1 - 7, 'birch', 9 + W.hash(x, 2) * 2); }
+    for (let z = R.z0 + 16; z <= R.z1 - 16; z += 10) { W.addTree(R.x0 + 7, z, 'poplar', 12 + W.hash(z, 3) * 3); W.addTree(R.x1 - 7, z + 5, 'poplar', 12 + W.hash(z, 4) * 3); }
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) for (let k = 0; k < 3; k++) {
+      const x = cx + sx * (hw * 0.45 + W.hash(k, sx) * hw * 0.3), z = cz + sz * (hd * 0.45 + W.hash(sz, k) * hd * 0.3);
+      W.addTree(x, z, k === 1 ? 'birch' : 'broad', 6.5 + W.hash(k, sz + 5) * 2);
+    }
+    W.addSite({ id: 'park', x0: R.x0, z0: R.z0, x1: R.x1, z1: R.z1, y: W.TOP, stamp: stampOf(cmds2), top: W.TOP + 5 });
+    return { rect: R, cx, cz, mz, ring, benches, lamps, centre: new THREE.Vector3(cx, W.TOP, cz), entrance: new THREE.Vector3(cx, W.TOP, R.z1 + 2) };
+  })();
+
   W.buildHouseFences();
-  G.sites = { home, shop, work, doors, landmarks, airHome, airAbroad, hotel, mosque };
+  G.sites = { home, shop, groceries, park, work, doors, landmarks, airHome, airAbroad, hotel, mosque };
 })();

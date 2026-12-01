@@ -55,7 +55,11 @@
       g.avatar.position.set(b.x, W_TOP(), b.z); g.avatar.rotation.y = 0; g.avatar.visible = true;
       G.models.animatePerson(g.avatar, 0, 0, 'walk');
       const cam = g.camera; cam.position.set(b.x + 1.2, W_TOP() + 1.6, b.z - 3); cam.lookAt(b.x, W_TOP() + 1.2, b.z);
-    },    hills() { const h = SI().home; G.game.setCamDist(5); stand(h.pos(19.5, 0, -6), h.pos(19.5, 60, -1200)); settle(); },
+    },    parkarea() { const g = G.game; g.teleport(-840, W_TOP(), 900); g.setYawPitch(0, -0.9); settle(); const c = g.camera; c.position.set(-840, W_TOP() + 230, 1000); c.rotation.set(-1.05, 0, 0); },
+    park() { const g = G.game, pk = g.park; G.game.setCamDist(7); stand(new THREE.Vector3(pk.cx + 22, W_TOP(), pk.cz + 26), new THREE.Vector3(pk.cx, W_TOP() + 2, pk.cz - 4)); settle(); },
+    grocery() { const g = G.game, s2 = SI().groceries[1]; openDoor(s2.k); g.setView('first'); stand(new THREE.Vector3(s2.door.x + 0.5 + s2.door.dx * 2, W_TOP(), s2.door.z + 0.5 + s2.door.dz * 2), s2.pile); settle(); },
+    traffic() { const g = G.game, h = SI().home; g.teleport(h.gate.x - 6, W_TOP(), h.gate.z); for (let i = 0; i < 400; i++) { g.tick(1 / 30); if (i % 30 === 0) G.voxels.update(g.P.x, g.P.z, 2); } const c = g.traffic.find((q) => q.active && Math.hypot(q.x - g.P.x, q.z - g.P.z) < 150) || g.traffic.find((q) => q.active); if (c) { const fx = -Math.sin(c.h), fz = -Math.cos(c.h); stand(new THREE.Vector3(c.x + fx * 14 + fz * 5, W_TOP(), c.z + fz * 14 - fx * 5), new THREE.Vector3(c.x, W_TOP() + 1, c.z)); } settle(); },
+    hills() { const h = SI().home; G.game.setCamDist(5); stand(h.pos(19.5, 0, -6), h.pos(19.5, 60, -1200)); settle(); },
     hillsN() { const g = G.game; g.teleport(0, W_TOP(), -2900); g.setYawPitch(0, 0.04); settle(); },
     corridor() { const h = SI().home; stand(h.pos(7.5, 0, 6), h.pos(7.5, 1.5, 20)); settle(); },
     yard() { const h = SI().home; stand(h.pos(19.5, 0, 21), h.pos(19.5, 1, 32)); settle(); },
@@ -102,6 +106,7 @@
     const curLabel = () => (g.current() ? g.current().label() : null);
     const clearKeys = () => { for (const k in g.keys) g.keys[k] = false; };
 
+    g.setTraffic(false); // driving checks are about the roads and the car; traffic gets its own checks below
     // Spawn
     sim(1);
     check('spawn: stands on the bedroom floor', P.onGround && Math.abs(P.y - H.y) < 0.01, `y=${P.y} floor=${H.y}`);
@@ -394,6 +399,94 @@
       check('after 15:00 the prayer is over', g.isFriday() && /over/.test(curLabel() || ''), curLabel());
     }
 
+    // ---------- Grocery stores and the grocery job ----------
+    {
+      const GS = SI().groceries;
+      check('two grocery stores at the real addresses', GS.length === 2 && GS[0].addr === '40 let Pobedy St 14' && GS[1].addr === 'Akmulla St 7', GS.map((s2) => `${s2.name} @ ${s2.addr}`).join('; '));
+      const g2 = GS[1], dG = g.doors.find((d) => d.id === g2.k);
+      g.teleport(dG.x + 0.5 - g2.door.dx * 1.6, W.TOP, dG.z + 0.5 - g2.door.dz * 1.6); g.lookAt(dG.center); g.tick(dt);
+      check('Pyaterochka door prompt', /Open door/.test(curLabel() || ''), curLabel());
+      g.interactNow(); sim(0.4);
+      g.teleport(dG.x + 0.5 + g2.door.dx * 1.6, W.TOP, dG.z + 0.5 + g2.door.dz * 1.6); look(g2.counter);
+      check('Pyaterochka counter sells food', /Buy food at Pyaterochka/.test(curLabel() || ''), curLabel());
+      g.interactNow();
+      check('shop window names the store', /Pyaterochka/.test(document.querySelector('#shop-ui h2').textContent), document.querySelector('#shop-ui h2').textContent);
+      g.closeShop();
+      const standBeside = (target) => {
+        for (const [ox, oz] of [[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5], [1.5, 1.5], [-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5]]) {
+          const x = target.x + ox, z = target.z + oz;
+          if (W.inB(g2.b, Math.floor(x), Math.floor(z)) && !V.solidAt(Math.floor(x), W.TOP, Math.floor(z)) && !V.solidAt(Math.floor(x), W.TOP + 1, Math.floor(z))) { g.teleport(x, W.TOP, z); look(target); return true; }
+        }
+        return false;
+      };
+      standBeside(g2.pile);
+      check('ask for a grocery shift at the stock pile', /Ask for a shift/.test(curLabel() || ''), curLabel());
+      const money0 = S.money;
+      g.interactNow();
+      check('grocery shift starts', g.gshift.active && g.gshift.store === g2);
+      let filled = 0;
+      for (let k = 0; k < 6; k++) {
+        standBeside(g2.pile); g.interactNow(); g.tick(dt);
+        if (!g.isCarrying()) { check(`take box ${k + 1}`, false, curLabel()); break; }
+        const spot = g2.shelfSpots[g.gshift.n % g2.shelfSpots.length];
+        if (!standBeside(spot)) { check(`reach shelf ${k + 1}`, false); break; }
+        if (!/shelf/.test(curLabel() || '')) { check(`shelf prompt ${k + 1}`, false, curLabel()); break; }
+        g.interactNow(); g.tick(dt); filled++;
+      }
+      check('six shelves restocked and paid 250', filled === 6 && S.money === money0 + 250 && !g.gshift.active, `filled ${filled}, money +${S.money - money0}`);
+      standBeside(g2.pile);
+      check('one grocery shift per store per day', /already worked here today/.test(curLabel() || ''), curLabel());
+    }
+
+    // ---------- Park in the centre ----------
+    {
+      const PK = g.park, admin = W.D.named.find((q) => q.n === 'Администрация');
+      check('park in the middle of the village', PK && Math.hypot(PK.cx - admin.x, PK.cz - admin.z) < 300, PK && Math.round(Math.hypot(PK.cx - admin.x, PK.cz - admin.z)) + ' m from Administration');
+      check('park has benches, lamps and a fountain', PK.benches.length >= 12 && PK.lamps.length >= 8 && V.solidAt(Math.floor(PK.cx), W.TOP, Math.floor(PK.cz)), `${PK.benches.length} benches, ${PK.lamps.length} lamps`);
+      const b = PK.benches.find((q) => !q.taken);
+      g.teleport(b.x - Math.sin(b.yaw) * 2.2, W.TOP, b.z - Math.cos(b.yaw) * 2.2); look(new THREE.Vector3(b.x, W.TOP + 0.5, b.z));
+      check('bench prompt', /Sit on the bench/.test(curLabel() || ''), curLabel());
+      g.interactNow(); sim(0.5);
+      check('sitting on the bench', P.sitting === b && Math.hypot(P.x - b.x, P.z - b.z) < 0.01);
+      g.keys.KeyW = true; sim(0.6); clearKeys();
+      check('moving stands you up again', !P.sitting && Math.hypot(P.x - b.x, P.z - b.z) > 0.5);
+    }
+
+    // ---------- Traffic ----------
+    g.setTraffic(true);
+    {
+      const street = H.gate.clone().add(new THREE.Vector3(-6, 0, 0));
+      g.teleport(street.x, W.TOP, street.z);
+      for (let i = 0; i < 300; i++) { g.tick(dt); if (i % 30 === 0) V.update(P.x, P.z, 2); }
+      const act = g.traffic.filter((c) => c.active);
+      check('cars drive around the village', act.length >= 3, act.length + ' active');
+      const offRoad = act.filter((c) => { let best = 99; for (const s of W.lookup(c.x, c.z).roads) best = Math.min(best, W.segDist(c.x, c.z, s).d - s.r.w / 2); return best > 1.2; });
+      check('traffic stays on the streets', offRoad.length === 0, offRoad.map((c) => `${c.x.toFixed(0)},${c.z.toFixed(0)}`).join(' '));
+      const moving = act.filter((c) => c.speed > 1);
+      check('traffic moves', moving.length >= 1, act.map((c) => (c.speed * 3.6).toFixed(0) + 'km/h').join(' '));
+      // Step into the lane in front of a moving car: it must stop short of you.
+      const c0 = moving[0] || act[0];
+      if (c0) {
+        const fx = -Math.sin(c0.h), fz = -Math.cos(c0.h);
+        g.teleport(c0.x + fx * 9, W.TOP, c0.z + fz * 9);
+        let minD = 99;
+        for (let i = 0; i < 150; i++) { g.tick(dt); minD = Math.min(minD, Math.hypot(c0.x - P.x, c0.z - P.z)); }
+        check('a car stops for a person in its lane', minD > 2.4 && c0.speed < 0.5, `closest ${minD.toFixed(1)} m, speed ${(c0.speed * 3.6).toFixed(0)} km/h`);
+        check('your car cannot drive into traffic', !!g.trafficAt(c0.x + fx * 1.5, c0.z + fz * 1.5, 0));
+      }
+      g.teleport(H.spawn.x, H.spawn.y, H.spawn.z);
+    }
+    g.setTraffic(false);
+
+    // ---------- New game wipes everything ----------
+    {
+      g.saveNow(true);
+      const had = !!localStorage.getItem(g.SAVE_KEY);
+      g.newGame(true);
+      const gone = !localStorage.getItem(g.SAVE_KEY);
+      g.saveNow(true); // what the page does as it unloads
+      check('New game erases the save, and nothing writes it back', had && gone && !localStorage.getItem(g.SAVE_KEY));
+    }
     // ---------- Akmulla 76, fences, villagers, camera, landscape ----------
     check('home is the real house at Akmulla St 76', W.D.home.way === '777451118' && W.D.home.number === '76', JSON.stringify(W.D.home));
     check('home address shows on screen at home', (() => { g.teleport(H.spawn.x, H.spawn.y, H.spawn.z); g.tick(dt); g.tick(0.2); return /Akmulla St 76/.test(document.querySelector('#street').textContent); })(), document.querySelector('#street').textContent);

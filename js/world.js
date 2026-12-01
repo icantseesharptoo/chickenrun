@@ -164,7 +164,7 @@
       case 'apartments': b.h = (levels || 5) * 3; b.wall = 'BRICK_WHITE'; b.win = 'WIN_WHITEBRICK'; b.roof = 'FLAT_ROOF'; b.pitch = 0; break;
       case 'civic': b.h = (levels || 2 + (r < 0.5 ? 1 : 0)) * 3.5; b.wall = r < 0.5 ? 'BRICK_RED' : 'PLASTER'; b.win = r < 0.5 ? 'WIN_BRICK' : 'WIN_PLASTER'; b.roof = 'FLAT_ROOF'; b.pitch = 0; break;
       case 'retail': b.h = (levels || 1) * 4.5; b.wall = 'PLASTER'; b.win = 'WIN_PLASTER'; b.roof = 'FLAT_ROOF'; b.pitch = 0; break;
-      case 'shop': b.h = 5; b.wall = 'PLASTER'; b.win = 'WIN_PLASTER'; b.roof = 'FLAT_ROOF'; b.pitch = 0; break;
+      case 'shop': case 'shop2': case 'shop3': b.h = 5; b.wall = 'PLASTER'; b.win = 'WIN_PLASTER'; b.roof = 'FLAT_ROOF'; b.pitch = 0; break;
       case 'industrial': b.h = 6; b.wall = 'METAL'; b.win = 'METAL'; b.roof = 'ROOF_GRAY'; b.pitch = 0.2; break;
       case 'work': b.h = 6; b.wall = 'BRICK_RED'; b.win = 'WIN_BRICK'; b.roof = 'FLAT_ROOF'; b.pitch = 0; break;
       case 'big': b.h = (levels || 2) * 3 + 1; b.wall = r < 0.5 ? 'CONCRETE' : 'BRICK_RED'; b.win = r < 0.5 ? 'WIN_CONCRETE' : 'WIN_BRICK'; b.roof = 'ROOF_GRAY'; b.pitch = 0.15; break;

@@ -27,8 +27,8 @@
     { id: 'grain', qty: 6, price: 60, desc: 'Bag of 6 handfuls for the chickens' },
     { id: 'catfood', qty: 3, price: 50, desc: '3 portions for the cats' },
   ];
-  const EGG_PRICE = 25, SHIFT_CRATES = 5, SHIFT_PAY = 300, DAY_SECONDS = 20 * 60, HUNGER_PER_SEC = 0.1;
-  const SAVE_KEY = 'akyar-blocks-save-v3'; // bumped when the map layout changes, because old saves hold old positions
+  const EGG_PRICE = 25, SHIFT_CRATES = 5, SHIFT_PAY = 300, GROCERY_BOXES = 6, GROCERY_PAY = 250, DAY_SECONDS = 20 * 60, HUNGER_PER_SEC = 0.1;
+  const SAVE_KEY = 'akyar-blocks-save-v4'; // bumped when the map layout changes, because old saves hold old positions
   const TICKET_PRICE = 500;
   // Flights go to a random country outside the tropics: Cambodia and other tropical countries are deliberately left out.
   // lat is the capital's latitude, so the rule can be checked. tint gently colours the ground. All of them share one airport, street and hotel.
@@ -336,7 +336,7 @@
 
   // Doors
   const doors = SI.doors.map((d) => {
-    const color = d.id === 'mosque' ? 0x2f6b4a : d.id === 'home' ? 0x8a5c33 : d.id === 'shed' ? 0x705231 : d.id === 'shop' ? 0x3f7fb5 : 0x7a8084;
+    const color = String(d.id).startsWith('shop') ? 0x3f7fb5 : d.id === 'mosque' ? 0x2f6b4a : d.id === 'home' ? 0x8a5c33 : d.id === 'shed' ? 0x705231 : d.id === 'shop' ? 0x3f7fb5 : 0x7a8084;
     const g = M.door(color, d.along);
     if (d.along === 'x') g.position.set(d.x, d.y, d.z + 0.5); else g.position.set(d.x + 0.5, d.y, d.z);
     scene.add(g);
@@ -360,7 +360,7 @@
     s.rotation.y = Math.atan2(-d.dx, -d.dz);
     scene.add(s);
   }
-  placeSign(SI.shop, ['SHOP', 'FOOD AND GROCERIES'], '#1f5d9e', '#ffffff');
+  SI.groceries.forEach((g) => placeSign(g, [g.name.toUpperCase(), `GROCERY · ${g.addr.toUpperCase()}`], '#24425e', '#ffffff'));
   placeSign(SI.work, ['PARCEL DEPOT', 'STAFF ENTRANCE'], '#3a3f44', '#f0c94a');
   // Airport and hotel signs. The ones abroad are repainted for each country.
   function wallSign(pos, yaw, lines, w, h, bg, fg, flag) {
@@ -430,10 +430,13 @@
 
 
   // Shop cashier, cat bowl, carried items and so on
-  const cashier = M.person(0xb5342e, 0x3a2a1c);
-  cashier.position.copy(SI.shop.cashier);
-  cashier.rotation.y = SI.shop.cashierYaw;
-  scene.add(cashier);
+  SI.groceries.forEach((g, i) => {
+    const cashier = M.person({ shirt: i ? 0x2f7c4a : 0xb5342e, hair: i ? 0x5a3a22 : 0x3a2a1c, style: i ? 'long' : 'short', dress: !!i });
+    cashier.position.copy(g.cashier);
+    cashier.rotation.y = g.cashierYaw;
+    scene.add(cashier);
+  });
+  const nearestGrocery = () => SI.groceries.reduce((a, b) => (Math.hypot(b.entrance.x - P.x, b.entrance.z - P.z) < Math.hypot(a.entrance.x - P.x, a.entrance.z - P.z) ? b : a));
   const bowl = M.bowl(0xc8ccd0);
   bowl.position.copy(SI.home.bowl);
   scene.add(bowl);
@@ -522,6 +525,20 @@
     }
   }
   function updatePlayer(dt) {
+    if (P.sitting) {
+      const moving = keys.KeyW || keys.KeyS || keys.KeyA || keys.KeyD || keys.Space || Math.hypot(G.touch.stick.x, G.touch.stick.y) > 0.3;
+      if (!moving) {
+        const b = P.sitting;
+        P.x = b.x; P.z = b.z; P.y = W.TOP; P.eye = W.TOP + 1.2;
+        avatar.position.set(b.x, W.TOP - 0.06, b.z); avatar.rotation.set(0, b.yaw, 0); faceYaw = b.yaw;
+        M.animatePerson(avatar, 0, 0, 'sit');
+        placeFootCamera();
+        return;
+      }
+      const b = P.sitting;
+      P.sitting = null;
+      P.x = b.x - Math.sin(b.yaw) * 0.9; P.z = b.z - Math.cos(b.yaw) * 0.9; P.eye = W.TOP + 1.62;
+    }
     const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) + G.touch.stick.y, strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + G.touch.stick.x;
     const sin = Math.sin(P.yaw), cos = Math.cos(P.yaw);
     let wx = -sin * fwd + cos * strafe, wz = -cos * fwd - sin * strafe;
@@ -556,6 +573,14 @@
     };
     moveH('x', P.vx * dt);
     moveH('z', P.vz * dt);
+    const hitCar = trafficAt(P.x, P.z, HW);
+    if (hitCar) {
+      const c = hitCar.c, co = Math.cos(c.h), si = Math.sin(c.h);
+      let { lx, lz } = hitCar;
+      const ex = 0.95 + HW - Math.abs(lx), ez = 2.2 + HW - Math.abs(lz);
+      if (ex < ez) lx = Math.sign(lx || 1) * (0.95 + HW + 0.01); else lz = Math.sign(lz || 1) * (2.2 + HW + 0.01);
+      P.x = c.x + lx * co + lz * si; P.z = c.z - lx * si + lz * co;
+    }
     clampBounds();
     const dy = P.vy * dt;
     if (!collides(P.x, P.y + dy, P.z)) { P.y += dy; P.onGround = false; }
@@ -599,6 +624,7 @@
       const ix = Math.floor(px), iz = Math.floor(pz);
       const here = V.blockAt(ix, baseY, iz);
       if (here === B.WATER_WALL) { hits++; water = true; continue; }
+      if (trafficAt(px, pz, 0)) { hits++; continue; }
       if (V.solidAt(ix, baseY + 1, iz) || V.solidAt(ix, baseY + 2, iz) || (SOLID[here] && !TERRAIN.has(here))) { hits++; continue; }
       const g = V.groundBelow(ix + 0.5, iz + 0.5, baseY + 0.5);
       if (lz < 0) maxFront = Math.max(maxFront, g); else maxRear = Math.max(maxRear, g);
@@ -884,11 +910,11 @@
     label: () => (S.items.catfood > 0 ? 'Feed cat' : 'Cat is hungry (needs cat food)'),
     act: () => feedCat(a),
   }));
-  addI({
-    pos: () => SI.shop.counter, range: 4,
-    label: () => 'Buy food',
-    act: () => openShop(),
-  });
+  SI.groceries.forEach((g) => addI({
+    pos: () => g.counter, range: 4,
+    label: () => `Buy food at ${g.name}`,
+    act: () => openShop(g),
+  }));
   // Work mini-game
   let carrying = false;
   const shift = { active: false, n: 0 };
@@ -898,6 +924,7 @@
     label: () => (shift.active ? `Shift running: ${shift.n}/${SHIFT_CRATES} crates` : S.lastShiftDay === S.day ? 'You already worked today' : 'Clock in for a shift'),
     act: () => {
       if (shift.active) return;
+      if (gshift.active) { A.denied(); toast('Finish your grocery shift first.'); return; }
       if (S.lastShiftDay === S.day) { A.denied(); toast('Shift done for today. Come back tomorrow.'); return; }
       shift.active = true; shift.n = 0; A.coin();
       toast(`Move ${SHIFT_CRATES} parcel crates from the pile to the pallet at the far end.`);
@@ -927,6 +954,45 @@
       renderWork();
     },
   });
+  // Grocery job: restock six shelves with boxes from the stock pile at the back.
+  const gshift = { active: false, n: 0, store: null };
+  if (!S.groceryDays) S.groceryDays = {};
+  SI.groceries.forEach((g) => {
+    addI({
+      pos: () => g.pile, range: 4,
+      active: () => !(gshift.active && gshift.store === g && carrying),
+      label: () => {
+        if (gshift.active && gshift.store === g) return 'Take a box of groceries';
+        if ((S.groceryDays || {})[g.k] === S.day) return 'You already worked here today';
+        if (shift.active || gshift.active) return 'Finish your other shift first';
+        return `Ask for a shift: restock ${GROCERY_BOXES} shelves for ${GROCERY_PAY} ₽`;
+      },
+      act: () => {
+        if (gshift.active && gshift.store === g) { carrying = true; heldCrate.visible = viewMode === 'first'; arm.visible = false; A.thud(); return; }
+        S.groceryDays = S.groceryDays || {};
+        if (S.groceryDays[g.k] === S.day || shift.active || gshift.active) { A.denied(); return; }
+        gshift.active = true; gshift.n = 0; gshift.store = g; A.coin();
+        toast(`Manager: Thanks! Take boxes from here and fill the ${GROCERY_BOXES} empty shelves. Follow the marker.`);
+        renderWork();
+      },
+    });
+    addI({
+      pos: () => g.shelfSpots[gshift.n % g.shelfSpots.length], range: 4, margin: 2,
+      active: () => gshift.active && gshift.store === g && carrying,
+      label: () => 'Put the groceries on the shelf',
+      act: () => {
+        carrying = false; heldCrate.visible = false; arm.visible = viewMode === 'first'; A.thud();
+        gshift.n++;
+        if (gshift.n >= GROCERY_BOXES) {
+          gshift.active = false; S.groceryDays[g.k] = S.day; S.flags.groceryShift = true;
+          S.money += GROCERY_PAY; S.hunger = Math.max(0, S.hunger - 6);
+          A.coin(); A.success();
+          toast(`Shelves full. ${g.name} pays you ${GROCERY_PAY} ₽.`);
+        }
+        renderWork();
+      },
+    });
+  });
   function finishShift() {
     shift.active = false; S.lastShiftDay = S.day; S.flags.shiftDone = true;
     S.money += SHIFT_PAY; S.hunger = Math.max(0, S.hunger - 8);
@@ -936,7 +1002,9 @@
   }
   function renderWork() {
     const el = $('work-panel');
-    if (shift.active) { el.classList.remove('hidden'); el.textContent = `Shift: ${shift.n} / ${SHIFT_CRATES} crates · pay ${SHIFT_PAY} ₽`; } else el.classList.add('hidden');
+    if (shift.active) { el.classList.remove('hidden'); el.textContent = `Shift: ${shift.n} / ${SHIFT_CRATES} crates · pay ${SHIFT_PAY} ₽`; }
+    else if (gshift.active) { el.classList.remove('hidden'); el.textContent = `${gshift.store.name}: ${gshift.n} / ${GROCERY_BOXES} shelves restocked · pay ${GROCERY_PAY} ₽`; }
+    else el.classList.add('hidden');
   }
   keysW.forEach((k) => addI({
     pos: () => k.g.position, range: 3.6, loose: true,
@@ -1323,6 +1391,192 @@
     act: () => toast(isFriday() ? 'Imam: Welcome. Please find a place in the rows; the prayer begins at 12:30.' : 'Imam: Peace be upon you. Come on Friday for the Juma prayer at 12:30.'),
   });
 
+
+  // ---------- Traffic: cars drive the real streets, keep to the right, and stop for people and cars ----------
+  const DRIVE_TYPES = new Set(['secondary', 'tertiary', 'unclassified', 'residential', 'service', 'primary', 'living_street']);
+  const tNodes = new Map(), tEdges = [], tEdgeGrid = new Map();
+  const nodeOf = (x, z) => {
+    const k = Math.round(x * 2) + ':' + Math.round(z * 2);
+    let n = tNodes.get(k);
+    if (!n) tNodes.set(k, (n = { x, z, edges: [] }));
+    return n;
+  };
+  for (const r of W.roads) {
+    if (!DRIVE_TYPES.has(r.type) || r.name === 'Airport Road') continue;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const a = nodeOf(r.p[i], r.p[i + 1]), b = nodeOf(r.p[i + 2], r.p[i + 3]);
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      if (len < 0.5) continue;
+      const e = { a, b, len, r, fast: r.type === 'secondary' || r.type === 'tertiary' || r.type === 'primary' };
+      a.edges.push(e); b.edges.push(e); tEdges.push(e);
+      const k = Math.floor((a.x + b.x) / 128) * 100000 + Math.floor((a.z + b.z) / 128);
+      if (!tEdgeGrid.has(k)) tEdgeGrid.set(k, []);
+      tEdgeGrid.get(k).push(e);
+    }
+  }
+  const TRAFFIC_N = TOUCH ? 5 : 10;
+  const TRAFFIC_COLORS = [0xe8e8e4, 0xb9bcc0, 0x22252a, 0x23395d, 0x6e1a22, 0x2f5a3a, 0x8a8f94, 0xc9b27a, 0x3b6ea8, 0xd7d2c4];
+  const traffic = [];
+  for (let i = 0; i < TRAFFIC_N; i++) {
+    const obj = M.car({ body: TRAFFIC_COLORS[i % TRAFFIC_COLORS.length] });
+    const driver = M.person({ shirt: [0x3d4f63, 0x6a3a2a, 0x2f5a3a, 0x555a60][i % 4], hair: 0x2a1d14, style: i % 3 ? 'short' : 'cap' });
+    driver.scale.setScalar(0.82);
+    driver.position.set(-0.42, -0.05, 0.3);
+    M.animatePerson(driver, 0, 0, 'sit');
+    obj.add(driver);
+    obj.visible = false;
+    scene.add(obj);
+    traffic.push({ i, obj, active: false, x: 0, z: 0, h: 0, speed: 0, spin: 0 });
+  }
+  function trafficLane(e) { return Math.min(1.7, Math.max(1.1, e.r.w / 4)); }
+  function trafficSpawn(c) {
+    for (let tries = 0; tries < 10; tries++) {
+      const a = Math.random() * 6.2832, d = 70 + Math.random() * 180;
+      const list = tEdgeGrid.get(Math.floor((P.x + Math.cos(a) * d) / 64) * 100000 + Math.floor((P.z + Math.sin(a) * d) / 64));
+      if (!list || !list.length) continue;
+      const e = list[Math.floor(Math.random() * list.length)];
+      const fwd = Math.random() < 0.5;
+      c.e = e; c.from = fwd ? e.a : e.b; c.to = fwd ? e.b : e.a; c.t = Math.random() * e.len;
+      const p = trafficPoint(c);
+      if (traffic.some((o) => o !== c && o.active && Math.hypot(o.x - p.x, o.z - p.z) < 12)) continue;
+      c.x = p.x; c.z = p.z; c.h = p.h; c.speed = 0;
+      c.active = true; c.obj.visible = true;
+      return;
+    }
+  }
+  function trafficPoint(c) {
+    const e = c.e, dx = (c.to.x - c.from.x) / e.len, dz = (c.to.z - c.from.z) / e.len, lane = trafficLane(e);
+    return { x: c.from.x + dx * c.t - dz * lane, z: c.from.z + dz * c.t + dx * lane, h: Math.atan2(-dx, -dz), dx, dz };
+  }
+  function trafficNext(c) {
+    const node = c.to;
+    let opts = node.edges.filter((e) => e !== c.e);
+    if (!opts.length) opts = [c.e]; // dead end: turn round
+    // Prefer going roughly straight on.
+    const inDx = (c.to.x - c.from.x) / c.e.len, inDz = (c.to.z - c.from.z) / c.e.len;
+    const scored = opts.map((e) => { const o = e.a === node ? e.b : e.a; const d = (o.x - node.x) * inDx + (o.z - node.z) * inDz; return { e, o, w: 1 + Math.max(0, d / e.len) * 2 + Math.random() }; });
+    scored.sort((p, q) => q.w - p.w);
+    const pick = scored[0];
+    c.t -= c.e.len; if (c.t < 0) c.t = 0;
+    c.e = pick.e; c.from = node; c.to = pick.o;
+  }
+  // Is the point (x, z) inside a traffic car's body (with some margin)?
+  function trafficAt(x, z, margin) {
+    for (const c of traffic) {
+      if (!c.active) continue;
+      const dx = x - c.x, dz = z - c.z;
+      if (dx * dx + dz * dz > 16) continue;
+      const co = Math.cos(c.h), si = Math.sin(c.h), lx = dx * co - dz * si, lz = dx * si + dz * co;
+      if (Math.abs(lx) < 0.95 + margin && Math.abs(lz) < 2.2 + margin) return { c, lx, lz };
+    }
+    return null;
+  }
+  let trafficOn = true;
+  function updateTraffic(dt) {
+    const hide = !!cut || !trafficOn;
+    if (!trafficOn) for (const c of traffic) c.active = false;
+    for (const c of traffic) {
+      if (hide) { c.obj.visible = false; continue; }
+      if (!c.active) { trafficSpawn(c); continue; }
+      c.obj.visible = true;
+      if (Math.hypot(c.x - P.x, c.z - P.z) > 330) { c.active = false; c.obj.visible = false; continue; }
+      const p0 = trafficPoint(c);
+      // Look ahead for anything in this lane: people, your car, the taxi, other traffic.
+      const fx = p0.dx, fz = p0.dz;
+      let gap = 1e9;
+      const consider = (ox, oz, size) => {
+        const rx = ox - c.x, rz = oz - c.z, along = rx * fx + rz * fz, side = Math.abs(-rx * fz + rz * fx);
+        if (along > 0 && along < 14 && side < 1.6 + size) gap = Math.min(gap, along - 2.3 - size);
+      };
+      if (!S.inCar) consider(P.x, P.z, 0.4);
+      consider(S.cx, S.cz, 2.2);
+      if (S.abroad) consider(taxiPose.x, taxiPose.z, 2.2);
+      for (const o of traffic) if (o !== c && o.active) consider(o.x, o.z, 2.2);
+      for (const n of npcs) if (n.active) consider(n.x, n.z, 0.4);
+      // Slow down for corners at the end of the street segment.
+      let target = c.e.fast ? 12 : 8.5;
+      const left = c.e.len - c.t;
+      if (left < 14) target = Math.min(target, 4.5 + left * 0.45);
+      if (gap < 9) target = Math.min(target, Math.max(0, gap - 1));
+      c.speed += Math.max(-9 * dt, Math.min(2.8 * dt, target - c.speed));
+      if (gap < 0.5) c.speed = 0;
+      c.t += c.speed * dt;
+      while (c.t >= c.e.len) trafficNext(c);
+      const p = trafficPoint(c);
+      const k = Math.min(1, dt * 6);
+      c.x += (p.x - c.x) * k; c.z += (p.z - c.z) * k;
+      let dh = p.h - c.h;
+      while (dh > Math.PI) dh -= 6.2832;
+      while (dh < -Math.PI) dh += 6.2832;
+      c.h += dh * Math.min(1, dt * 5);
+      c.spin += (c.speed / 0.34) * dt;
+      c.obj.position.set(c.x, W.TOP, c.z);
+      c.obj.rotation.set(0, c.h, 0);
+      for (const w of c.obj.userData.wheels) { w.spin.rotation.x = -c.spin; if (w.front) w.pivot.rotation.y = Math.max(-0.4, Math.min(0.4, dh * 2)); }
+    }
+  }
+
+  // ---------- Park: fountain, memorial, benches and lamps as one merged mesh; people resting on benches ----------
+  const PARK = SI.park;
+  if (PARK) {
+    const rotBox = (m, x, y, z, w, h, d, yaw, col) => {
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      const pt = (lx, ly, lz) => [x + lx * c + lz * s, y + ly, z - lx * s + lz * c];
+      const X = w / 2, Z = d / 2;
+      m.hull([pt(-X, 0, -Z), pt(X, 0, -Z), pt(X, 0, Z), pt(-X, 0, Z), pt(-X, h, -Z), pt(X, h, -Z), pt(X, h, Z), pt(-X, h, Z)], col);
+    };
+    const TY = W.TOP, wood = 0x9a6a3c, iron = 0x2c2f33, stone = 0xbdb8ac;
+    scene.add(M.make((m) => {
+      // Fountain: stone basin, water, a column with a bowl.
+      m.tube(PARK.cx, TY + 0.3, PARK.cz, 4.2, 4.2, 0.6, 'y', stone, 24);
+      m.tube(PARK.cx, TY + 0.55, PARK.cz, 3.75, 3.75, 0.1, 'y', 0x4f8fb0, 24);
+      m.tube(PARK.cx, TY + 1.3, PARK.cz, 0.35, 0.28, 1.6, 'y', stone, 10);
+      m.tube(PARK.cx, TY + 2.15, PARK.cz, 0.4, 1.2, 0.3, 'y', stone, 14);
+      m.tube(PARK.cx, TY + 2.3, PARK.cz, 1.05, 1.05, 0.04, 'y', 0x6fb0cf, 14);
+      // Memorial obelisk on a stepped base, with an eternal-flame bowl in front.
+      const mz = PARK.mz;
+      m.box(PARK.cx, TY + 0.15, mz, 4.2, 0.3, 4.2, stone); m.box(PARK.cx, TY + 0.45, mz, 3, 0.3, 3, stone);
+      m.hull([[PARK.cx - 0.75, TY + 0.6, mz - 0.75], [PARK.cx + 0.75, TY + 0.6, mz - 0.75], [PARK.cx + 0.75, TY + 0.6, mz + 0.75], [PARK.cx - 0.75, TY + 0.6, mz + 0.75], [PARK.cx - 0.3, TY + 9.5, mz - 0.3], [PARK.cx + 0.3, TY + 9.5, mz - 0.3], [PARK.cx + 0.3, TY + 9.5, mz + 0.3], [PARK.cx - 0.3, TY + 9.5, mz + 0.3]], 0xd8d2c4);
+      m.box(PARK.cx, TY + 2, mz + 0.77, 0.9, 0.6, 0.04, 0xa88a3a);
+      m.tube(PARK.cx, TY + 0.35, mz + 3.2, 0.5, 0.7, 0.4, 'y', 0x6b6e72, 10);
+      // Benches: wooden slats on iron legs.
+      for (const b of PARK.benches) {
+        for (const sx of [-0.8, 0.8]) { rotBox(m, b.x + Math.cos(b.yaw) * sx, TY, b.z - Math.sin(b.yaw) * sx, 0.08, 0.45, 0.5, b.yaw, iron); }
+        for (let k = 0; k < 3; k++) {
+          const off = -0.18 + k * 0.17;
+          rotBox(m, b.x - Math.sin(b.yaw) * off * -1, TY + 0.43, b.z - Math.cos(b.yaw) * off * -1, 1.8, 0.05, 0.13, b.yaw, wood);
+        }
+        for (let k = 0; k < 2; k++) {
+          const off = 0.27, hy = TY + 0.6 + k * 0.2;
+          rotBox(m, b.x + Math.sin(b.yaw) * off, hy, b.z + Math.cos(b.yaw) * off, 1.8, 0.12, 0.05, b.yaw, wood);
+        }
+      }
+      // Lamp posts
+      for (const l of PARK.lamps) {
+        m.tube(l.x, TY + 1.8, l.z, 0.07, 0.05, 3.6, 'y', iron, 6);
+        m.ball(l.x, TY + 3.75, l.z, 0.36, 0.42, 0.36, 0xf3ecd2, 8, 5);
+        m.tube(l.x, TY + 4.0, l.z, 0.05, 0.25, 0.12, 'y', iron, 8);
+      }
+    }));
+    // People resting on some of the benches.
+    const sitters = [[0x7a3d5a, 0x2a1a12, 'long', true], [0x4b6b3a, 0x1e1610, 'short', false], [0x6a4f7a, 0xb8402e, 'scarf', true], [0x3a4f8a, 0xd8d4cc, 'cap', false]];
+    sitters.forEach(([shirt, hair, style, dress], i) => {
+      const b = PARK.benches[(i * 5) % PARK.benches.length];
+      b.taken = true;
+      const g = M.person({ shirt, hair, style, dress });
+      g.position.set(b.x, W.TOP - 0.06, b.z);
+      g.rotation.y = b.yaw;
+      M.animatePerson(g, 0, 0, 'sit');
+      scene.add(g);
+    });
+    PARK.benches.forEach((b) => addI({
+      pos: () => new THREE.Vector3(b.x, W.TOP + 0.5, b.z), range: 3.2, loose: true, margin: 2,
+      active: () => !b.taken && !P.sitting && !S.abroad,
+      label: () => 'Sit on the bench',
+      act: () => { P.sitting = b; P.vx = P.vy = P.vz = 0; toast(T('Move to stand up.', 'Move the joystick to stand up.')); },
+    }));
+  }
+
   let currentI = null;
   const headPos = new THREE.Vector3();
   const viewDir = new THREE.Vector3();
@@ -1407,7 +1661,7 @@
     { t: 'Off to work', d: () => 'Take the car key from the kitchen table.', done: () => S.carKey, tgt: () => SI.home.keyHook },
     { t: 'Off to work', d: () => 'Get in the car and drive to your job at the parcel depot in the town centre.', done: () => S.flags.atWork, tgt: () => SI.work.entrance },
     { t: 'Off to work', d: () => `Open the door, clock in and move ${SHIFT_CRATES} parcel crates.`, done: () => S.flags.shiftDone, tgt: () => (shift.active ? (carrying ? SI.work.drop : SI.work.pile) : SI.work.clock) },
-    { t: 'Dinner', d: () => 'Drive to the shop and buy some food.', done: () => S.flags.boughtFood, tgt: () => (nearE(SI.shop.entrance) < 25 ? SI.shop.counter : SI.shop.entrance) },
+    { t: 'Dinner', d: () => 'Drive to a grocery store (Magnit or Pyaterochka) and buy some food.', done: () => S.flags.boughtFood, tgt: () => { const g = nearestGrocery(); return nearE(g.entrance) < 25 ? g.counter : g.entrance; } },
     { t: 'Dinner', d: () => T('Eat your food: press Q.', 'Eat your food: tap EAT.'), done: () => S.flags.ate },
     { t: 'The old chest', d: () => `A chest in your shed has three locks. Find the old keys around Akyar: ${Object.keys(S.keys).length}/${keysW.length}.`, done: () => Object.keys(S.keys).length >= keysW.length, tgt: () => { const k = nearestKey(); return k ? k.g.position : null; }, onStart: () => { S.flags.keysQuest = true; syncKeys(); toast('Follow the golden light beams on the horizon.'); } },
     { t: 'The old chest', d: () => 'Bring the keys home and open the chest in the shed.', done: () => S.flags.chestOpen, tgt: () => SI.home.chest },
@@ -1421,6 +1675,12 @@
     d: () => (S.hour < PRAYER_START ? 'It is Friday. Go to the mosque for the Juma prayer at 12:30.' : 'The Juma prayer has begun. Join it at the mosque before 15:00.'),
     done: () => false,
     tgt: () => (MQ && nearE(MQ.entrance) < 25 ? MQ.spot : MQ.entrance),
+  };
+  const GROCERY_QUEST = {
+    t: 'Grocery shift',
+    d: () => `Restock the shelves at ${gshift.store.name}: ${gshift.n} of ${GROCERY_BOXES}. ${carrying ? 'Carry the box to the marked shelf.' : 'Take a box from the stock pile.'}`,
+    done: () => false,
+    tgt: () => (carrying ? gshift.store.shelfSpots[gshift.n % gshift.store.shelfSpots.length] : gshift.store.pile),
   };
   // Shown instead of the main quests while on a trip.
   const TRIP_QUESTS = [
@@ -1439,7 +1699,7 @@
     let moved = false;
     while (S.questIdx < QUESTS.length - 1 && QUESTS[S.questIdx].done()) { S.questIdx++; moved = true; if (QUESTS[S.questIdx].onStart) QUESTS[S.questIdx].onStart(); }
     if (moved) { A.success(); }
-    const q = S.abroad ? TRIP_QUESTS.find((x) => !x.done()) : fridayDue() ? FRIDAY_QUEST : QUESTS[S.questIdx];
+    const q = S.abroad ? TRIP_QUESTS.find((x) => !x.done()) : gshift.active ? GROCERY_QUEST : fridayDue() ? FRIDAY_QUEST : QUESTS[S.questIdx];
     $('quest-title').textContent = q.t;
     $('quest-text').textContent = q.d();
     const tgt = q.tgt && !cut ? q.tgt() : null;
@@ -1527,7 +1787,8 @@
     const toS = (x, z) => [S0 / 2 + (x - P.x) * k, S0 / 2 + (z - P.z) * k];
     const pin = (v, col, label) => { let [x, y] = toS(v.x, v.z); x = clamp(x, 8, S0 - 8); y = clamp(y, 8, S0 - 8); drawMarker(c, x, y, col, label); };
     pin(SI.home.center, '#6fd36f', 'H');
-    pin(SI.shop.entrance, '#59a6ff', 'S');
+    SI.groceries.forEach((g) => pin(g.entrance, '#59a6ff', 'G'));
+    if (PARK) pin(PARK.centre, '#3fbf6f', 'P');
     pin(SI.work.entrance, '#ffb347', 'W');
     pin(SI.airHome.entrance, '#d9a6ff', 'A');
     if (tgt) pin(tgt, '#ffe27a');
@@ -1570,7 +1831,8 @@
       drawMarker(c, x, y, '#d9d9d9', en);
     }
     let [x, y] = toC(SI.home.center.x, SI.home.center.z); drawMarker(c, x, y, '#6fd36f', 'Home: Akmulla 76');
-    [x, y] = toC(SI.shop.entrance.x, SI.shop.entrance.z); drawMarker(c, x, y, '#59a6ff', 'Shop');
+    SI.groceries.forEach((g) => { const q = toC(g.entrance.x, g.entrance.z); drawMarker(c, q[0], q[1], '#59a6ff', g.name); });
+    if (PARK) { const q = toC(PARK.centre.x, PARK.centre.z); drawMarker(c, q[0], q[1], '#3fbf6f', 'Park'); }
     [x, y] = toC(SI.work.entrance.x, SI.work.entrance.z); drawMarker(c, x, y, '#ffb347', 'Work: Parcel Depot');
     [x, y] = toC(SI.airHome.entrance.x, SI.airHome.entrance.z); drawMarker(c, x, y, '#d9a6ff', 'Airport');
     if (S.flags.keysQuest) keysW.forEach((kw) => { if (!S.keys[kw.id]) { const q = toC(kw.x, kw.z); drawMarker(c, q[0], q[1], '#ffe27a', 'Key'); } });
@@ -1621,7 +1883,10 @@
     if (ITEMS[it.id].food) S.flags.boughtFood = true;
     A.coin(); renderInv(); renderShop();
   }
-  function openShop() {
+  function openShop(store) {
+    store = store || SI.shop;
+    document.querySelector('#shop-ui h2').innerHTML = `${store.name} <small>${store.addr}</small>`;
+    if (!S.flags.jobHint) { S.flags.jobHint = true; toast('Looking for extra work? Ask about a shift by the stock boxes at the back.'); }
     uiOpen = true;
     renderShop();
     $('shop-ui').classList.remove('hidden');
@@ -1688,6 +1953,7 @@
     A.setEngine(false, 0);
     $('start').classList.remove('hidden');
     $('btn-play').textContent = 'Resume';
+    $('btn-new').classList.remove('hidden');
     save();
   }
   document.addEventListener('pointerlockchange', () => {
@@ -1756,7 +2022,12 @@
     perfT += sec; perfN++;
     if (perfT >= 4) { adaptQuality(perfN / perfT); perfT = perfN = 0; perfSkip = 3; }
   }
-  $('btn-new').onclick = () => { if (confirm('Start a new game? Your saved progress will be erased.')) { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* storage blocked */ } location.reload(); } };
+  function newGame(noReload) {
+    wiped = true;
+    try { for (const k of [SAVE_KEY, 'akyar-blocks-save-v1', 'akyar-blocks-save-v2', 'akyar-blocks-save-v3']) localStorage.removeItem(k); } catch (e) { /* storage blocked */ }
+    if (!noReload) location.reload();
+  }
+  $('btn-new').onclick = () => { if (confirm('Start a new game? All progress, money and quests will be reset.')) newGame(); };
   $('quality').onchange = (e) => { V.setRadius(+e.target.value); try { localStorage.setItem('akyar-radius', e.target.value); } catch (er) { /* storage blocked */ } };
 
   // ---------- save / load ----------
@@ -1777,8 +2048,9 @@
       return true;
     } catch (e) { return false; }
   }
-  function save() {
-    if (DEV || cut) return;
+  let wiped = false; // set by New game, so the save written while the page unloads cannot bring the old game back
+  function save(force) {
+    if ((DEV && !force) || cut || wiped) return;
     try { localStorage.setItem(SAVE_KEY, exportSave()); } catch (e) { /* private mode */ }
   }
   function load() {
@@ -1796,6 +2068,7 @@
     else if (S.inCar) { updateCar(dt); updateCarCamera(); seatAvatar(); } else { updatePlayer(dt); syncCarObj(); }
     if (cut) avatar.visible = false;
     updateNPCs(dt);
+    updateTraffic(dt);
     updateMosque();
     hens.forEach((a) => updateAnimal(a, dt));
     cats.forEach((a) => updateAnimal(a, dt));
@@ -1894,7 +2167,7 @@
     buy, openShop, closeShop, eatNext, sleep, exportSave, importSave,
     COUNTRIES, startFlight, skipCut, pickCountry, applyPlace, isCut: () => !!cut, cutInfo: () => cut, taxiPose: () => taxiPose, countryById, TICKET_PRICE, TRIP_QUESTS,
     avatar, npcs, setView: (m) => { viewMode = m; }, getView: () => viewMode, setCamDist: (d) => { camDist = d; },
-    isFriday, weekday, WEEK, joinPrayer, congregation,
+    isFriday, weekday, WEEK, joinPrayer, congregation, traffic, trafficAt, setTraffic: (on) => { trafficOn = on; }, gshift, newGame, saveNow: (f) => save(f), SAVE_KEY, park: PARK, nearestGrocery,
     isTouch: TOUCH, isPaused: () => paused, isStarted: () => started, isMapOpen: () => mapOpen, mapZoom: () => mapZoom, touchLevel: () => touchLevel, adaptQuality,
     isCarrying: () => carrying,
     setYawPitch(y, p) { P.yaw = y; P.pitch = p; },

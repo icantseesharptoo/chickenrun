@@ -2,7 +2,7 @@
 
 A first-person, block-style village game that runs in the browser, built on the real map of **Akyar, Republic of Bashkortostan, Russia**. Nothing to install: it is a static site.
 
-Wake up in your house, feed the chickens and cats, drive to work, buy food at the shop, and hunt for three old keys around town. On Fridays, join the Juma prayer at the town mosque at 12:30. When you can afford a ticket, fly from the airport near your house to a random country, take a taxi to a hotel, and fly home again.
+Wake up in your house, feed the chickens and cats, drive to work, buy food at the shop, and hunt for three old keys around town. Earn money at the parcel depot or by restocking shelves at the Magnit (40 let Pobedy St 14) and Pyaterochka (Akmulla St 7) grocery stores, relax in the park in the middle of the village, and watch out for traffic on the streets. On Fridays, join the Juma prayer at the town mosque at 12:30. When you can afford a ticket, fly from the airport near your house to a random country, take a taxi to a hotel, and fly home again.
 
 ## How to play
 
@@ -11,6 +11,7 @@ Wake up in your house, feed the chickens and cats, drive to work, buy food at th
 | W A S D | Walk | Shift | Run |
 | Mouse | Look | Space | Jump |
 | V | Third / first person | Wheel | Camera distance |
+| Esc | Pause menu (New game resets everything) |  |  |
 | E | Interact, get in or out of the car | Q | Eat food |
 | M | Map (scroll to zoom) | N | Sound on/off |
 
