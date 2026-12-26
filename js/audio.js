@@ -57,7 +57,7 @@
   const R = (a, b) => a + Math.random() * (b - a);
   G.audio = {
     init,
-    step(surface) { surface === 'wood' ? noise(0.08, 500, 0.13) : surface === 'hard' ? noise(0.06, 1500, 0.08, 'highpass') : noise(0.09, 900, 0.09); },
+    step(surface) { if (surface === 'snow') { noise(0.12, 2200, 0.07, 'bandpass'); noise(0.05, 600, 0.06, 'lowpass', 0.03); return; } surface === 'wood' ? noise(0.08, 500, 0.13) : surface === 'hard' ? noise(0.06, 1500, 0.08, 'highpass') : noise(0.09, 900, 0.09); },
     jump() { noise(0.1, 700, 0.09); },
     cluck(vol = 0.1) { const f = R(620, 860); tone('square', f, f * 1.3, 0.07, vol); tone('square', f * 1.1, f * 0.8, 0.09, vol, 0.1); },
     meow(vol = 0.16) { const f = R(480, 680); tone('triangle', f, f * 1.7, 0.16, vol); tone('triangle', f * 1.7, f * 0.8, 0.28, vol, 0.15); },

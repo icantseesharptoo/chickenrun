@@ -4,6 +4,8 @@ A first-person, block-style village game that runs in the browser, built on the 
 
 Wake up in your house, feed the chickens and cats, drive to work, buy food at the shop, and hunt for three old keys around town. Earn money at the parcel depot or by restocking shelves at the Magnit (40 let Pobedy St 14) and Pyaterochka (Akmulla St 7) grocery stores, relax in the park in the middle of the village, and watch out for traffic on the streets. On Fridays, join the Juma prayer at the town mosque at 12:30. When you can afford a ticket, fly from the airport near your house to a random country, take a taxi to a hotel, and fly home again.
 
+Your home is Akmulla 76: a cream-sided house with green trim and a green roof, the car gate on the right as seen from the street, a sarai (shed) with firewood, a log banya (steam once a day), and the chicken coop. From mid-November to 20 March the village is under snow (the season follows your device's date; choose Summer or Winter on the start screen to override it).
+
 ## How to play
 
 | Key | Action | Key | Action |

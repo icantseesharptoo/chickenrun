@@ -26,10 +26,18 @@
   const TI = G.blocks.tileIndex;
   const alongStreetIsX = H.gate === 'n' || H.gate === 's';
   // A pitched roof mesh over local cells u0..u1, v0..v1. ridge: 'u' or 'v' (the local axis the ridge follows).
-  const homeRoof = (u0, u1, v0, v1, y, rise, roofT, wallT, ridge) => {
+  // extra: { gableWindows: 'v0' | 'v1' (two attic windows on that gable end), pipe: [u, v, height] (a stove pipe) }
+  const homeRoof = (u0, u1, v0, v1, y, rise, roofT, wallT, ridge, extra) => {
     const a = toWorld(u0, v0), b = toWorld(u1, v1);
     const ridgeWorld = (ridge === 'u') === alongStreetIsX ? 'x' : 'z';
-    W.addRoof({ x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]) + 1, z0: Math.min(a[1], b[1]), z1: Math.max(a[1], b[1]) + 1, y: homeY + y, rise, roofT, wallT, ridge: ridgeWorld });
+    const o = { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]) + 1, z0: Math.min(a[1], b[1]), z1: Math.max(a[1], b[1]) + 1, y: homeY + y, rise, roofT, wallT, ridge: ridgeWorld };
+    if (extra && extra.gableWindows) {
+      // Which world end of the ridge is the requested gable?
+      const end = homePos((u0 + u1 + 1) / 2, 0, extra.gableWindows === 'v0' ? v0 : v1 + 1);
+      o.gableWindows = ridgeWorld === 'x' ? (end.x < (o.x0 + o.x1) / 2 ? 'min' : 'max') : (end.z < (o.z0 + o.z1) / 2 ? 'min' : 'max');
+    }
+    if (extra && extra.pipe) { const p = homePos(extra.pipe[0], 0, extra.pipe[1]); o.pipe = { x: p.x, z: p.z, h: extra.pipe[2] }; }
+    W.addRoof(o);
   };
   const cmds = [];
   const put = (u, y, v, id) => { const [x, z] = toWorld(u, v); cmds.push(x, homeY + y, z, id); };
@@ -42,14 +50,17 @@
     const r = { n: [du, dv], s: [1 - du, 1 - dv], w: [dv, 1 - du], e: [1 - dv, du] }[H.gate];
     return new THREE.Vector3(x0 + r[0], homeY + y, z0 + r[1]);
   };
+  // Lot layout (u = 0 is on your RIGHT when you stand in the street looking at the lot):
+  //   car gate and driveway on the right, wicket and side path, house on the left;
+  //   behind: sarai (shed) with firewood and coop on the right, banya in the middle, garden on the left.
 
-  // ---- Metal fence round the lot: car gate and a wicket on the street side ----
+  // ---- Metal fence round the lot: car gate (right) and a wicket on the street side ----
   const fenceLine = (u0, v0, u1, v1, gaps) => {
     const a = homePos(u0, 0, v0), b = homePos(u1, 0, v1);
     W.addFence({ ax: a.x, az: a.z, bx: b.x, bz: b.z, force: true, gaps: gaps || [] });
   };
-  const GATE0 = 17, GATE1 = 22, WICKET = 7;
-  fenceLine(0.5, 0.5, LW - 0.5, 0.5, [[WICKET - 0.5, WICKET + 0.5], [GATE0 - 0.5, GATE1 + 0.5]]);
+  const GATE0 = 2, GATE1 = 7, WICKET = 10;
+  fenceLine(0.5, 0.5, LW - 0.5, 0.5, [[GATE0 - 0.5, GATE1 + 0.5], [WICKET - 0.5, WICKET + 0.5]]);
   fenceLine(0.5, 0.5, 0.5, LD - 0.5);
   fenceLine(LW - 0.5, 0.5, LW - 0.5, LD - 0.5);
   fenceLine(0.5, LD - 0.5, LW - 0.5, LD - 0.5);
@@ -60,17 +71,17 @@
   }
   for (let i = 0; i < LD; i++) { put(0, 0, i, B.INVIS); put(0, 1, i, B.INVIS); put(LW - 1, 0, i, B.INVIS); put(LW - 1, 1, i, B.INVIS); }
 
-  // ---- The house, from the owner's plan ----
-  // Plan grid: c = 0..12 across (left to right on the drawing), r = 0..20 from the back wall to the front (entrance) wall.
-  // Turned 180 degrees so the entrance (bottom edge of the drawing) faces the back yard, not the street.
-  const HC = (c) => 1 + (12 - c), HR = (r) => 3 + r;
+  // ---- The house: the owner's floor plan, dressed like the photo ----
+  // Plan grid: c = 0..12 across (left to right on the drawing), r = 0..20 from the back wall to the entrance wall.
+  // Turned 180 degrees so the entrance faces the back yard; the street sees the gable end.
+  const HC = (c) => 24 - c, HR = (r) => 3 + r;
   const hp = (c, y, r, id) => put(HC(c), y, HR(r), id);
   const hbox = (c0, c1, y0, y1, r0, r1, id) => { for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) for (let y = y0; y <= y1; y++) hp(c, y, r, id); };
-  // Floor, outer walls (log siding), ceiling
   hbox(1, 11, -1, -1, 1, 19, B.PLANKS);
   for (let r = 0; r <= 20; r++) for (let c = 0; c <= 12; c++) {
     const edge = c === 0 || c === 12 || r === 0 || r === 20;
-    for (let y = 0; y <= 3; y++) hp(c, y, r, edge ? B.WALL_LOG : y === 3 ? B.PLANKS : 0);
+    const corner = (c === 0 || c === 12) && (r === 0 || r === 20);
+    for (let y = 0; y <= 3; y++) hp(c, y, r, edge ? (corner && y <= 2 ? B.WALL_GREENPANEL : B.WALL_CREAM) : y === 3 ? B.PLANKS : 0);
   }
   // Partitions (white plaster)
   const wallRun = (c0, c1, r0, r1) => hbox(c0, c1, 0, 2, r0, r1, B.WALL_WHITE);
@@ -80,11 +91,14 @@
   wallRun(9, 11, 5, 5); wallRun(9, 11, 10, 10); wallRun(9, 11, 16, 16);
   opening(5, 2); opening(5, 8); opening(5, 12); opening(5, 15); opening(4, 17);
   opening(8, 2); opening(8, 9); opening(8, 12); opening(8, 17, true);
-  // Front door (door mesh added below) and windows
+  // Entrance door (mesh added below) and windows: white carved surrounds with a green panel underneath.
   hp(6, 0, 20, 0); hp(6, 1, 20, 0);
-  for (const r of [2, 8, 10, 18]) hp(0, 1, r, B.WIN_LOG);
-  for (const r of [7, 13, 18]) hp(12, 1, r, B.WIN_LOG);
-  for (const c of [2, 10]) { hp(c, 1, 20, B.WIN_LOG); hp(c, 1, 0, B.WIN_LOG); }
+  const win = (c, r) => { hp(c, 1, r, B.WIN_CREAM); hp(c, 0, r, B.WALL_GREENPANEL); };
+  for (const r of [2, 8, 10, 18]) win(0, r);
+  for (const r of [7, 13, 18]) win(12, r);
+  // The street gable: two windows, as in the photo. The real house stands high, so these sit a block up and show above the 2 m fence.
+  for (const c of [3, 9]) { hp(c, 2, 0, B.WIN_CREAM); hp(c, 1, 0, B.WALL_GREENPANEL); }
+  for (const c of [2, 10]) win(c, 20);
   // Living / dining corner: L-shaped sofa and a table
   hbox(1, 1, 0, 0, 1, 3, B.SOFA); hbox(2, 3, 0, 0, 1, 1, B.SOFA);
   hbox(3, 3, 0, 0, 2, 3, B.TABLE);
@@ -94,13 +108,12 @@
   hp(1, 0, 5, B.SINK); hbox(2, 2, 0, 1, 5, 5, B.CUPBOARD); hbox(4, 4, 0, 1, 5, 5, B.FRIDGE);
   hp(3, 0, 6, B.STOVE_FRONT); hp(4, 0, 6, B.COUNTER); hp(2, 0, 6, B.COUNTER);
   hbox(2, 3, 0, 0, 7, 7, B.TABLE);
-  hbox(3, 3, 3, 8, 6, 6, B.BRICK_RED); // chimney through the roof
   // Bedroom 1 (where you wake up)
   hbox(2, 4, 0, 0, 10, 11, B.BED);
   hbox(1, 4, -1, -1, 12, 12, B.RUG);
   // Wardrobe room
   hbox(1, 1, 0, 1, 14, 16, B.CUPBOARD);
-  // Bedroom 2 (front corner)
+  // Bedroom 2
   hbox(1, 3, 0, 0, 18, 19, B.BED);
   hbox(4, 4, -1, -1, 18, 19, B.RUG);
   // Corridor: shoe cupboard by the entrance
@@ -115,53 +128,62 @@
   // Front room: TV in the corner, armchair, rug
   hp(11, 0, 19, B.TV); hp(9, 0, 19, B.SOFA);
   hbox(9, 11, -1, -1, 17, 18, B.RUG);
-  // Roof: ridge along the length of the house
-  homeRoof(HC(-1), HC(13), HR(21), HR(-1), 4, 3.4, TI.roof_green, TI.wall_log, 'v');
-  // Back porch, and a path from the street wicket round the side of the house to it
-  box(6, 8, -1, -1, 24, 25, B.PLANKS);
-  box(WICKET, 15, -1, -1, 0, 1, B.DIRT_ROAD);
-  box(14, 15, -1, -1, 1, 25, B.DIRT_ROAD);
-  box(9, 15, -1, -1, 24, 25, B.DIRT_ROAD);
+  // Green roof, ridge along the house; the street gable has two narrow attic windows.
+  homeRoof(HC(13), HC(-1), HR(-1), HR(21), 4, 3.6, TI.roof_green, TI.wall_cream, 'v', { gableWindows: 'v0', pipe: [HC(3) + 0.5, HR(6) + 0.5, 2.2] });
+  // Back porch, and a path from the street wicket along the side of the house to it.
+  box(HC(7), HC(5), -1, -1, 24, 25, B.PLANKS);
+  box(WICKET - 1, WICKET, -1, -1, 0, 25, B.DIRT_ROAD);
+  box(WICKET - 1, HC(5), -1, -1, 24, 25, B.DIRT_ROAD);
+  for (const v of [5, 7, 9, 11, 13]) put(11, 0, v, v % 4 === 1 ? B.FLOWER_BLUE : B.FLOWER_YELLOW);
 
   // ---- Yard ----
-  box(GATE0, GATE1, -1, -1, 0, 16, B.GRAVEL); // driveway
-  box(1, 12, -1, -1, 30, 50, B.SOIL);           // vegetable garden
-  for (let v = 31; v <= 49; v += 2) for (let u = 2; u <= 11; u++) put(u, 0, v, B.CROP);
-  for (const u of [14, 15]) for (const v of [4, 6, 8, 10]) put(u, 0, v, v % 4 ? B.FLOWER_BLUE : B.FLOWER_YELLOW);
+  box(GATE0, GATE1, -1, -1, 0, 16, B.GRAVEL);   // driveway, on the right
+  box(13, 24, -1, -1, 36, 52, B.SOIL);           // vegetable garden, behind the house
+  for (let v = 37; v <= 51; v += 2) for (let u = 14; u <= 23; u++) put(u, 0, v, B.CROP);
   for (let i = 0; i < 90; i++) {
     const u = 1 + W.hashI(i, 5, LW - 2), v = 1 + W.hashI(i, 9, LD - 2);
-    const busy = (u <= 15 && v <= 26) || (u >= GATE0 && u <= GATE1 && v <= 16) || (u <= 12 && v >= 29 && v <= 51) || (u >= 15 && v >= 25 && v <= 46);
+    const busy = (u >= 8 && v <= 26) || (u <= GATE1 + 1 && v <= 16) || (u >= 12 && v >= 27 && v <= 53) || (u <= 10 && v >= 23 && v <= 46);
     if (!busy) put(u, 0, v, W.hash(i, 3) < 0.8 ? B.GRASS_PLANT : B.FLOWER_WHITE);
   }
-  // Barn / shed: u 15..23, v 26..34, door facing the house
-  for (let y = 0; y <= 3; y++) for (let v = 26; v <= 34; v++) for (let u = 15; u <= 23; u++) {
-    const edge = u === 15 || u === 23 || v === 26 || v === 34;
-    put(u, y, v, edge ? B.WALL_LOG : y === 3 ? B.PLANKS : 0);
+  // Sarai (shed): weathered boards, firewood stacked by the door. u 1..8, v 26..33.
+  for (let y = 0; y <= 3; y++) for (let v = 26; v <= 33; v++) for (let u = 1; u <= 8; u++) {
+    const edge = u === 1 || u === 8 || v === 26 || v === 33;
+    put(u, y, v, edge ? B.WALL_BOARDS : y === 3 ? B.PLANKS : 0);
   }
-  box(16, 22, -1, -1, 27, 33, B.PLANKS);
-  put(19, 0, 26, 0); put(19, 1, 26, 0);
-  put(17, 1, 26, B.WIN_LOG); put(22, 1, 26, B.WIN_LOG);
-  homeRoof(14, 24, 25, 35, 4, 2.6, TI.roof_brown, TI.wall_log, 'u');
-  put(16, 0, 27, B.SACK); put(17, 0, 27, B.SACK); put(16, 1, 27, B.SACK);
-  box(20, 22, 0, 1, 31, 33, B.HAY); put(22, 2, 33, B.HAY);
-  put(19, 0, 33, B.CHEST);
-  put(16, 0, 33, B.CRATE); put(16, 1, 33, B.CRATE); put(17, 0, 33, B.CRATE);
-  // Chicken coop: u 17..23, v 40..45, opening on the garden side
-  for (let y = 0; y <= 1; y++) for (let v = 40; v <= 45; v++) for (let u = 17; u <= 23; u++) {
-    const edge = u === 17 || u === 23 || v === 40 || v === 45;
-    put(u, y, v, edge ? B.WALL_LOG : 0);
+  box(2, 7, -1, -1, 27, 32, B.PLANKS);
+  put(5, 0, 26, 0); put(5, 1, 26, 0);
+  homeRoof(0, 9, 25, 34, 4, 2.4, TI.roof_gray, TI.wall_boards, 'u');
+  box(1, 3, 0, 1, 25, 25, B.FIREWOOD); box(7, 8, 0, 1, 25, 25, B.FIREWOOD); put(1, 2, 25, B.FIREWOOD); put(2, 2, 25, B.FIREWOOD);
+  put(2, 0, 27, B.SACK); put(3, 0, 27, B.SACK); put(2, 1, 27, B.SACK);
+  box(5, 7, 0, 1, 31, 32, B.HAY); put(7, 2, 32, B.HAY);
+  put(4, 0, 32, B.CHEST);
+  put(2, 0, 32, B.CRATE); put(2, 1, 32, B.CRATE); put(3, 0, 32, B.CRATE);
+  // Banya: log cabin, partly sided in cream, green roof and a stove pipe. u 12..18, v 28..33.
+  for (let y = 0; y <= 3; y++) for (let v = 28; v <= 33; v++) for (let u = 12; u <= 18; u++) {
+    const edge = u === 12 || u === 18 || v === 28 || v === 33;
+    put(u, y, v, edge ? (v === 28 && u >= 15 && y <= 2 ? B.WALL_CREAM : B.WALL_LOG) : y === 3 ? B.PLANKS : 0);
   }
-  box(18, 22, -1, -1, 41, 44, B.STRAW);
-  put(17, 0, 42, 0); put(17, 1, 42, 0);
-  homeRoof(16, 24, 39, 46, 2, 1.5, TI.roof_red, TI.wall_log, 'u');
-  box(18, 19, 0, 0, 37, 37, B.TROUGH);
-  put(22, 0, 37, B.HAY); put(23, 0, 37, B.HAY); put(22, 1, 37, B.HAY);
-  // Trees: an apple tree by the garden, birches along the fence
+  box(13, 17, -1, -1, 29, 32, B.PLANKS);
+  put(14, 0, 28, 0); put(14, 1, 28, 0);
+  box(13, 17, 0, 0, 32, 32, B.PLANKS);          // bench along the back wall
+  put(17, 0, 29, B.STOVE_FRONT); put(17, 1, 29, B.STONE);
+  homeRoof(11, 19, 27, 34, 4, 2.6, TI.roof_green, TI.wall_log, 'u', { pipe: [17.5, 29.5, 3.2] });
+  // Chicken coop: u 2..8, v 40..45, opening towards the yard
+  for (let y = 0; y <= 1; y++) for (let v = 40; v <= 45; v++) for (let u = 2; u <= 8; u++) {
+    const edge = u === 2 || u === 8 || v === 40 || v === 45;
+    put(u, y, v, edge ? B.WALL_BOARDS : 0);
+  }
+  box(3, 7, -1, -1, 41, 44, B.STRAW);
+  put(8, 0, 42, 0); put(8, 1, 42, 0);
+  homeRoof(1, 9, 39, 46, 2, 1.5, TI.roof_red, TI.wall_boards, 'u');
+  box(6, 7, 0, 0, 37, 37, B.TROUGH);
+  put(2, 0, 37, B.HAY); put(3, 0, 37, B.HAY); put(2, 1, 37, B.HAY);
+  // Trees: apple trees by the garden, birches along the fence
   const yardTree = (u, v, type, h) => { const p = homePos(u + 0.5, 0, v + 0.5); W.addTree(p.x, p.z, type, h); };
-  yardTree(14, 52, 'broad', 6.5);
-  yardTree(3, 27, 'broad', 6);
-  yardTree(24, 2, 'birch', 9.5);
-  yardTree(2, 53, 'birch', 9);
+  yardTree(11, 53, 'broad', 6.5);
+  yardTree(21, 26, 'broad', 6);
+  yardTree(1, 2, 'birch', 9.5);
+  yardTree(23, 54, 'birch', 9);
 
   const worldCmds = Int32Array.from(cmds);
   const stamp = (set) => {
@@ -175,7 +197,8 @@
   const alongU = alongStreetIsX ? 'x' : 'z';
   const homeDoor = (u, v, id) => { const [x, z] = toWorld(u, v); const d = { x, y: homeY, z, along: alongU, id, swing: 1 }; doors.push(d); return d; };
   homeDoor(HC(6), HR(20), 'home');
-  homeDoor(19, 26, 'shed');
+  homeDoor(5, 26, 'shed');
+  homeDoor(14, 28, 'banya');
   const yawTo = (a, b) => Math.atan2(-(b.x - a.x), -(b.z - a.z));
   const spawn = homePos(HC(1) + 0.5, 0, HR(12) + 0.5);
 
@@ -184,24 +207,32 @@
     plan: { HC, HR },
     spawn,
     spawnYaw: yawTo(spawn, homePos(HC(5) + 0.5, 0, HR(12) + 0.5)), // wakes up facing the bedroom door
-    car: homePos(19.5, 0, 9),
+    car: homePos(4.5, 0, 9),
     carHeading: Math.atan2(dirV[0], dirV[1]), // nose towards the gate (forward = -sin h, -cos h)
-    sack: homePos(16.5, 0.6, 27.5),
-    chest: homePos(19.5, 0.6, 33.5),
+    sack: homePos(2.5, 0.6, 27.5),
+    chest: homePos(4.5, 0.6, 32.5),
     cupboard: homePos(HC(2) + 0.5, 1, HR(5) + 0.5),
     keyHook: homePos(HC(2) + 0.9, 1.02, HR(7) + 0.5),
     bed: homePos(HC(3) + 0.5, 0.6, HR(10) + 1),
     fridge: homePos(HC(4) + 0.5, 1, HR(5) + 0.5),
-    trough: homePos(18.5, 0.7, 37.5),
+    trough: homePos(6.5, 0.7, 37.5),
     frontDoorOutside: homePos(HC(6) + 0.5, 0, HR(20) + 2.5),
     frontDoorInside: homePos(HC(6) + 0.5, 0, HR(19) + 0.5),
     frontDoorMid: homePos(HC(6) + 0.5, 1.6, HR(20) + 0.5),
-    shedOutside: homePos(19.5, 0, 24.5),
-    shedInside: homePos(18.5, 0, 29.5),
-    gate: homePos(19.5, 0, -2),
-    chickenArea: { u0: 15, u1: 24, v0: 36, v1: 54 },
-    catArea: { u0: 9, u1: 24, v0: 24, v1: 28 },
-    bowl: homePos(12.5, 0, 25.5),
+    shedOutside: homePos(5.5, 0, 24.2),
+    shedDoorMid: homePos(5.5, 1.6, 26.5),
+    shedInside: homePos(4.5, 0, 29.5),
+    banyaOutside: homePos(14.5, 0, 26.5),
+    banyaDoorMid: homePos(14.5, 1.6, 28.5),
+    banyaInside: homePos(14.5, 0, 30.5),
+    banyaBench: homePos(15, 0.6, 32.5),
+    gate: homePos(4.5, 0, -2),
+    gateSide: 'right',
+    houseSign: homePos(HC(10) + 0.5, 2.7, 2.94),
+    houseSignYaw: Math.atan2(-dirV[0], -dirV[1]), // faces the street
+    chickenArea: { u0: 1, u1: 10, v0: 36, v1: 54 },
+    catArea: { u0: 9, u1: 20, v0: 24, v1: 27 },
+    bowl: homePos(16.5, 0, 25.5),
     center: homePos(13, 0, 28),
   };
 

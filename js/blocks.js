@@ -263,6 +263,39 @@
   tile('tv', (set) => { rect(set, 0, 0, 16, 16, 0x5e4630); rect(set, 1, 2, 14, 9, 0x111316); rect(set, 2, 3, 12, 7, 0x1e2a36); rect(set, 3, 4, 5, 2, 0x34485c); rect(set, 2, 12, 12, 3, 0x4a3726); });
   tile('sink_top', (set, fine) => { mottled(0xdcd6c8, 0.03)(set, fine); rect(set, 3, 3, 10, 8, 0xa9b1b5); rect(set, 4, 4, 8, 6, 0xc7ced1); set(8, 2, 0x8a9296); });
 
+  // The family house at Akmulla 76 (from photos): cream siding, green corner boards and panels,
+  // white carved window surrounds with a green crown.
+  tile('wall_cream', siding(0xe9dcb6));
+  tile('wall_greenpanel', siding(0x23874a));
+  tile('win_cream', (set, fine) => {
+    siding(0xe9dcb6)(set, fine);
+    const n = makeNoise(16);
+    each2(fine, 10, 2, 44, 60, () => 0xf4f2ea);                                        // white surround
+    each2(fine, 8, 0, 48, 8, (x) => ((x >> 2) % 2 ? 0x23874a : 0x1d7340));            // green crown
+    for (let x = 10; x < 54; x += 4) each2(fine, x, 8, 2, 3, () => 0x23874a);          // carved teeth
+    each2(fine, 16, 12, 32, 44, () => 0x5b3a22);                                       // brown sash
+    each2(fine, 19, 15, 26, 38, (x, y) => mix(0x8fb2c8, 0x3c5a70, (y - 15) / 38 + n(x, y) * 0.1));
+    each2(fine, 31, 15, 2, 38, () => 0x5b3a22);
+    each2(fine, 19, 30, 26, 2, () => 0x5b3a22);
+    for (let y = 14; y < 56; y += 6) { each2(fine, 11, y, 3, 3, () => 0x23874a); each2(fine, 50, y, 3, 3, () => 0x23874a); } // fretwork sides
+  });
+  // Sarai: weathered vertical boards. Banya: log ends in the firewood stack.
+  tile('wall_boards', (set, fine) => {
+    const n = makeNoise(8), g = makeNoise(32);
+    each(fine, (x, y) => { const b = x % 13; if (b === 0) return 0x3c2c1c; return shade(mix(0x7a6650, 0x9a8366, g(x * 3, y / 3)), 0.86 + n(x, y / 6) * 0.22); });
+  });
+  tile('firewood', (set, fine) => {
+    each(fine, () => 0x3a2a1a);
+    for (let k = 0; k < 18; k++) {
+      const cx = 6 + (k % 5) * 13 + ((k / 5) | 0) % 2 * 6, cy = 6 + ((k / 5) | 0) * 15, r = 5 + rnd() * 2.5;
+      for (let y = -8; y <= 8; y++) for (let x = -8; x <= 8; x++) {
+        const d = Math.hypot(x, y);
+        if (d < r) fine(cx + x, cy + y, d > r - 1.3 ? 0x6a4a2a : shade(0xc9a46a, 0.9 + ((d * 1.7) % 1) * 0.12));
+      }
+    }
+  });
+  tile('pine_core', (set, fine) => { const n = fbm(); each(fine, (x, y) => shade(0x223f28, 0.8 + n(x, y) * 0.35)); });
+
   // Mosque: a green prayer carpet with rows of simple arches, and the mihrab niche.
   tile('prayer_rug', (set, fine) => {
     const n = makeNoise(16);
@@ -353,6 +386,11 @@
   block('TV', { top: 'counter_top', side: 'tv', bottom: 'tv' });
   block('SINK', { top: 'sink_top', side: 'counter', bottom: 'counter' });
   block('PRAYER_RUG', { all: 'prayer_rug' });
+  block('WALL_CREAM', { all: 'wall_cream' });
+  block('WALL_GREENPANEL', { all: 'wall_greenpanel' });
+  block('WIN_CREAM', { all: 'win_cream' });
+  block('WALL_BOARDS', { all: 'wall_boards' });
+  block('FIREWOOD', { top: 'planks', side: 'firewood', bottom: 'planks' });
   block('MIHRAB', { all: 'mihrab' });
   const plant = (n, t, h) => block(n, { all: t, solid: false, opaque: false, cross: true, plantH: h });
   plant('GRASS_PLANT', 'grass_plant', 0.45); plant('DRY_PLANT', 'dry_plant', 0.45);

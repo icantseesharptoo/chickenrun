@@ -28,7 +28,7 @@
     { id: 'catfood', qty: 3, price: 50, desc: '3 portions for the cats' },
   ];
   const EGG_PRICE = 25, SHIFT_CRATES = 5, SHIFT_PAY = 300, GROCERY_BOXES = 6, GROCERY_PAY = 250, DAY_SECONDS = 20 * 60, HUNGER_PER_SEC = 0.1;
-  const SAVE_KEY = 'akyar-blocks-save-v4'; // bumped when the map layout changes, because old saves hold old positions
+  const SAVE_KEY = 'akyar-blocks-save-v5'; // bumped when the map layout changes, because old saves hold old positions
   const TICKET_PRICE = 500;
   // Flights go to a random country outside the tropics: Cambodia and other tropical countries are deliberately left out.
   // lat is the capital's latitude, so the rule can be checked. tint gently colours the ground. All of them share one airport, street and hotel.
@@ -199,14 +199,14 @@
   }
 
   // ---------- sky ----------
-  const skyU = { uTop: { value: new THREE.Color() }, uHor: { value: U.uFogColor.value }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uNight: { value: 0 }, uSunset: { value: 0 }, uTiles: { value: G.mats.tilesTex }, uLayer: { value: G.blocks.tileIndex.ground_detail }, uTime: U.uTime, uSun: U.uSun };
+  const skyU = { uTop: { value: new THREE.Color() }, uHor: { value: U.uFogColor.value }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uNight: { value: 0 }, uSunset: { value: 0 }, uTiles: { value: G.mats.tilesTex }, uLayer: { value: G.blocks.tileIndex.ground_detail }, uTime: U.uTime, uSun: U.uSun, uCover: { value: 0 } };
   const dome = new THREE.Mesh(new THREE.SphereGeometry(7000, 24, 16), new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, side: THREE.BackSide, depthWrite: false, depthTest: false,
     uniforms: skyU,
     vertexShader: `out vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
       precision highp sampler2DArray;
-      uniform vec3 uTop; uniform vec3 uHor; uniform vec3 uSunDir; uniform float uNight; uniform float uSunset; uniform float uTime; uniform float uLayer; uniform vec3 uSun;
+      uniform vec3 uTop; uniform vec3 uHor; uniform vec3 uSunDir; uniform float uNight; uniform float uSunset; uniform float uTime; uniform float uLayer; uniform vec3 uSun; uniform float uCover;
       uniform sampler2DArray uTiles;
       in vec3 vDir; out vec4 fragColor;
       float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 45.164))) * 43758.5453); }
@@ -223,7 +223,7 @@
         if (d.y > 0.01) {
           vec2 p = d.xz / (d.y + 0.14) * 0.16;
           float a = texture(uTiles, vec3(p + uTime * 0.0015, uLayer)).g, b = texture(uTiles, vec3(p * 2.7 - uTime * 0.001, uLayer)).r;
-          float cover = smoothstep(0.5, 0.74, a * 0.72 + b * 0.32) * smoothstep(0.01, 0.16, d.y);
+          float cover = smoothstep(0.5 - uCover, 0.74 - uCover, a * 0.72 + b * 0.32) * smoothstep(0.01, 0.16, d.y);
           vec3 cloud = mix(vec3(0.82, 0.84, 0.88), vec3(1.0), smoothstep(0.5, 0.9, a)) * uSun;
           c = mix(c, cloud, cover * 0.92);
         }
@@ -233,6 +233,46 @@
   dome.frustumCulled = false;
   dome.renderOrder = -100;
   scene.add(dome);
+
+  // ---------- seasons: winter from mid-November to the 20th of March, by the device's date (or a menu choice) ----------
+  const seasonPref = () => { try { return localStorage.getItem('akyar-season') || 'auto'; } catch (e) { return 'auto'; } };
+  function isWinterDate(d) {
+    const m = d.getMonth(), day = d.getDate();
+    return m === 11 || m === 0 || m === 1 || (m === 10 && day >= 15) || (m === 2 && day <= 20);
+  }
+  let winter = false;
+  function applySeason() {
+    const pref = seasonPref();
+    winter = pref === 'winter' || (pref === 'auto' && isWinterDate(new Date()));
+    U.uSnow.value = winter ? 1 : 0;
+    U.uFogFar.value = winter ? 7000 : 14000;          // snowy haze
+    skyU.uCover.value = winter ? 0.16 : 0;            // more cloud
+    if (snowfall) snowfall.visible = winter;
+  }
+  // Falling snow: a box of flakes that follows the camera.
+  const FLAKES = TOUCH ? 700 : 1600;
+  const flakePos = new Float32Array(FLAKES * 3);
+  for (let i = 0; i < FLAKES; i++) { flakePos[i * 3] = (Math.random() - 0.5) * 60; flakePos[i * 3 + 1] = Math.random() * 30; flakePos[i * 3 + 2] = (Math.random() - 0.5) * 60; }
+  const flakeGeo = new THREE.BufferGeometry();
+  flakeGeo.setAttribute('position', new THREE.BufferAttribute(flakePos, 3));
+  const snowfall = new THREE.Points(flakeGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.09, transparent: true, opacity: 0.85, depthWrite: false }));
+  snowfall.frustumCulled = false;
+  snowfall.visible = false;
+  scene.add(snowfall);
+  const snowing = () => winter && (S.day + Math.floor(S.hour / 5)) % 3 !== 0;
+  function updateSnowfall(dt) {
+    snowfall.visible = snowing() && !cut;
+    if (!snowfall.visible) return;
+    const t = performance.now() / 1000;
+    for (let i = 0; i < FLAKES; i++) {
+      const k = i * 3;
+      flakePos[k + 1] -= dt * (1.1 + (i % 7) * 0.08);
+      flakePos[k] += Math.sin(t * 0.7 + i) * dt * 0.25;
+      if (flakePos[k + 1] < -2) { flakePos[k + 1] += 30; flakePos[k] = (Math.random() - 0.5) * 60; flakePos[k + 2] = (Math.random() - 0.5) * 60; }
+    }
+    flakeGeo.attributes.position.needsUpdate = true;
+    snowfall.position.set(camera.position.x, Math.max(W.TOP, camera.position.y - 12), camera.position.z);
+  }
 
   function updateSky(hour) {
     const a = ((hour - 6) / 12) * Math.PI;
@@ -250,6 +290,12 @@
     skyU.uSunDir.value.set(Math.cos(a), el, 0.3).normalize();
     skyU.uNight.value = 1 - day;
     skyU.uSunset.value = sunset;
+    if (winter) {
+      // Overcast winter sky: paler, greyer, softer light.
+      skyU.uTop.value.lerp(new THREE.Color(0.62 * day + 0.05, 0.67 * day + 0.06, 0.74 * day + 0.12), 0.65);
+      U.uFogColor.value.lerp(new THREE.Color(0.8 * day + 0.08, 0.83 * day + 0.1, 0.88 * day + 0.16), 0.6);
+      U.uSun.value.multiplyScalar(0.93);
+    }
   }
 
   // ---------- world objects ----------
@@ -362,6 +408,13 @@
   }
   SI.groceries.forEach((g) => placeSign(g, [g.name.toUpperCase(), `GROCERY · ${g.addr.toUpperCase()}`], '#24425e', '#ffffff'));
   placeSign(SI.work, ['PARCEL DEPOT', 'STAFF ENTRANCE'], '#3a3f44', '#f0c94a');
+  {
+    // House number plate, as on the real house: green with white letters.
+    const plate = M.signPlane(['Akmulla 76'], 1.3, 0.32, '#1f7a44', '#ffffff');
+    plate.position.copy(SI.home.houseSign);
+    plate.rotation.y = SI.home.houseSignYaw;
+    scene.add(plate);
+  }
   // Airport and hotel signs. The ones abroad are repainted for each country.
   function wallSign(pos, yaw, lines, w, h, bg, fg, flag) {
     const m = M.signPlane(lines, w, h, bg, fg, flag);
@@ -599,7 +652,7 @@
       if (P.stepDist > (running ? 2.8 : 2.1)) {
         P.stepDist = 0;
         const id = V.blockAt(Math.floor(P.x), Math.floor(P.y - 0.2), Math.floor(P.z));
-        A.step(id === B.PLANKS || id === B.RUG ? 'wood' : id === B.ASPHALT || id === B.FLOOR_TILE || id === B.CONCRETE || id === B.ROAD_LINE ? 'hard' : 'soft');
+        if (winter && id === B.GROUND) A.step('snow'); else A.step(id === B.PLANKS || id === B.RUG ? 'wood' : id === B.ASPHALT || id === B.FLOOR_TILE || id === B.CONCRETE || id === B.ROAD_LINE ? 'hard' : 'soft');
       }
     }
     animateAvatar(dt);
@@ -624,7 +677,8 @@
       const ix = Math.floor(px), iz = Math.floor(pz);
       const here = V.blockAt(ix, baseY, iz);
       if (here === B.WATER_WALL) { hits++; water = true; continue; }
-      if (trafficAt(px, pz, 0)) { hits++; continue; }
+      const tHit = trafficAt(px, pz, 0);
+      if (tHit) { tHit.c.pushedFrame = frameNo; hits++; continue; }
       if (V.solidAt(ix, baseY + 1, iz) || V.solidAt(ix, baseY + 2, iz) || (SOLID[here] && !TERRAIN.has(here))) { hits++; continue; }
       const g = V.groundBelow(ix + 0.5, iz + 0.5, baseY + 0.5);
       if (lz < 0) maxFront = Math.max(maxFront, g); else maxRear = Math.max(maxRear, g);
@@ -1393,7 +1447,8 @@
 
 
   // ---------- Traffic: cars drive the real streets, keep to the right, and stop for people and cars ----------
-  const DRIVE_TYPES = new Set(['secondary', 'tertiary', 'unclassified', 'residential', 'service', 'primary', 'living_street']);
+  // Driveways ('service') and lanes are left to the people who live there.
+  const DRIVE_TYPES = new Set(['secondary', 'tertiary', 'unclassified', 'residential', 'primary']);
   const tNodes = new Map(), tEdges = [], tEdgeGrid = new Map();
   const nodeOf = (x, z) => {
     const k = Math.round(x * 2) + ':' + Math.round(z * 2);
@@ -1471,7 +1526,7 @@
     }
     return null;
   }
-  let trafficOn = true;
+  let trafficOn = true, frameNo = 0;
   function updateTraffic(dt) {
     const hide = !!cut || !trafficOn;
     if (!trafficOn) for (const c of traffic) c.active = false;
@@ -1483,16 +1538,18 @@
       const p0 = trafficPoint(c);
       // Look ahead for anything in this lane: people, your car, the taxi, other traffic.
       const fx = p0.dx, fz = p0.dz;
-      let gap = 1e9;
-      const consider = (ox, oz, size) => {
+      let gap = 1e9, byWalker = false;
+      // Only things actually in this car's own lane count; oncoming traffic in the other lane does not.
+      const consider = (ox, oz, size, halfWidth) => {
         const rx = ox - c.x, rz = oz - c.z, along = rx * fx + rz * fz, side = Math.abs(-rx * fz + rz * fx);
-        if (along > 0 && along < 14 && side < 1.6 + size) gap = Math.min(gap, along - 2.3 - size);
+        if (along > 0 && along < 14 && side < halfWidth && along - 2.3 - size < gap) { gap = along - 2.3 - size; return true; }
+        return false;
       };
-      if (!S.inCar) consider(P.x, P.z, 0.4);
-      consider(S.cx, S.cz, 2.2);
-      if (S.abroad) consider(taxiPose.x, taxiPose.z, 2.2);
-      for (const o of traffic) if (o !== c && o.active) consider(o.x, o.z, 2.2);
-      for (const n of npcs) if (n.active) consider(n.x, n.z, 0.4);
+      if (!S.inCar && consider(P.x, P.z, 0.4, 2.0)) byWalker = true;
+      if (consider(S.cx, S.cz, 2.2, 1.7)) byWalker = false;
+      if (S.abroad && consider(taxiPose.x, taxiPose.z, 2.2, 1.7)) byWalker = false;
+      for (const o of traffic) if (o !== c && o.active && (-Math.sin(o.h)) * fx + (-Math.cos(o.h)) * fz > 0.5 && consider(o.x, o.z, 2.2, 1.2)) byWalker = false;
+      for (const n of npcs) if (n.active && consider(n.x, n.z, 0.4, 1.6)) byWalker = true;
       // Slow down for corners at the end of the street segment.
       let target = c.e.fast ? 12 : 8.5;
       const left = c.e.len - c.t;
@@ -1500,6 +1557,11 @@
       if (gap < 9) target = Math.min(target, Math.max(0, gap - 1));
       c.speed += Math.max(-9 * dt, Math.min(2.8 * dt, target - c.speed));
       if (gap < 0.5) c.speed = 0;
+      // Never block anyone for long: a car that has had to wait, or that your car is pressing against, quietly leaves.
+      c.waitT = c.speed < 0.3 ? (c.waitT || 0) + dt : 0;
+      c.pushT = c.pushedFrame === frameNo || c.pushedFrame === frameNo - 1 ? (c.pushT || 0) + dt : 0;
+      // People on foot get a longer wait (they step aside); cars and your car only 4 s.
+      if (c.waitT > (byWalker ? 12 : 4) || c.pushT > 0.8) { c.active = false; c.obj.visible = false; c.waitT = c.pushT = 0; continue; }
       c.t += c.speed * dt;
       while (c.t >= c.e.len) trafficNext(c);
       const p = trafficPoint(c);
@@ -1622,6 +1684,22 @@
     toast(`Ate ${ITEMS[id].name}: +${ITEMS[id].food} food`);
     renderInv();
   }
+  addI({
+    pos: () => SI.home.banyaBench, range: 4, margin: 2,
+    active: () => !S.abroad,
+    label: () => (S.banyaDay === S.day ? 'The banya is cooling down. Tomorrow again' : 'Steam in the banya'),
+    act: () => {
+      if (S.banyaDay === S.day) { A.denied(); return; }
+      S.banyaDay = S.day;
+      const fade = $('fade');
+      fade.style.opacity = 1;
+      setTimeout(() => { fade.style.opacity = 0; }, 900);
+      S.hour = Math.min(23.9, S.hour + 1);
+      S.hunger = Math.max(0, S.hunger - 5);
+      toast(winter ? 'Hot steam and a birch venik, then a roll in the snow. You feel wonderful.' : 'Hot steam and a birch venik. You feel wonderful.');
+      A.success();
+    },
+  });
   function newDayReset() {
     hens.forEach((h) => { h.fed = false; h.laid = false; h.eggTimer = -1; });
     cats.forEach((c) => { c.fed = false; });
@@ -2028,6 +2106,8 @@
     if (!noReload) location.reload();
   }
   $('btn-new').onclick = () => { if (confirm('Start a new game? All progress, money and quests will be reset.')) newGame(); };
+  $('season').value = seasonPref();
+  $('season').onchange = (e) => { try { localStorage.setItem('akyar-season', e.target.value); } catch (er) { /* storage blocked */ } applySeason(); };
   $('quality').onchange = (e) => { V.setRadius(+e.target.value); try { localStorage.setItem('akyar-radius', e.target.value); } catch (er) { /* storage blocked */ } };
 
   // ---------- save / load ----------
@@ -2068,7 +2148,9 @@
     else if (S.inCar) { updateCar(dt); updateCarCamera(); seatAvatar(); } else { updatePlayer(dt); syncCarObj(); }
     if (cut) avatar.visible = false;
     updateNPCs(dt);
+    frameNo++;
     updateTraffic(dt);
+    updateSnowfall(dt);
     updateMosque();
     hens.forEach((a) => updateAnimal(a, dt));
     cats.forEach((a) => updateAnimal(a, dt));
@@ -2103,6 +2185,8 @@
     U.uTime.value = performance.now() / 1000;
     updateSky(S.hour);
     dome.position.copy(b);
+    camera.updateMatrixWorld();
+    U.uUpView.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse);
     V.render(renderer, scene, camera, dome);
   }
 
@@ -2139,6 +2223,7 @@
       if (window.AKYAR_TERRAIN) V.buildTerrain(window.AKYAR_TERRAIN, TOUCH);
       status.textContent = 'Building the village…';
       setTimeout(() => {
+        applySeason();
         const hadSave = load();
         applyPlace();
         syncCarObj();
@@ -2167,7 +2252,7 @@
     buy, openShop, closeShop, eatNext, sleep, exportSave, importSave,
     COUNTRIES, startFlight, skipCut, pickCountry, applyPlace, isCut: () => !!cut, cutInfo: () => cut, taxiPose: () => taxiPose, countryById, TICKET_PRICE, TRIP_QUESTS,
     avatar, npcs, setView: (m) => { viewMode = m; }, getView: () => viewMode, setCamDist: (d) => { camDist = d; },
-    isFriday, weekday, WEEK, joinPrayer, congregation, traffic, trafficAt, setTraffic: (on) => { trafficOn = on; }, gshift, newGame, saveNow: (f) => save(f), SAVE_KEY, park: PARK, nearestGrocery,
+    isFriday, weekday, WEEK, joinPrayer, congregation, isWinter: () => winter, applySeason, isWinterDate, snowfall, isSnowing: snowing, traffic, trafficAt, setTraffic: (on) => { trafficOn = on; }, gshift, newGame, saveNow: (f) => save(f), SAVE_KEY, park: PARK, nearestGrocery,
     isTouch: TOUCH, isPaused: () => paused, isStarted: () => started, isMapOpen: () => mapOpen, mapZoom: () => mapZoom, touchLevel: () => touchLevel, adaptQuality,
     isCarrying: () => carrying,
     setYawPitch(y, p) { P.yaw = y; P.pitch = p; },

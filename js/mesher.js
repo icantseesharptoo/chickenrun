@@ -17,19 +17,34 @@
     uFogColor: { value: new THREE.Color(0.7, 0.8, 0.9) },
     uFogNear: { value: 60 },
     uFogFar: { value: 14000 },
+    uSnow: { value: 0 },                                // 0 summer, 1 winter
+    uUpView: { value: new THREE.Vector3(0, 1, 0) },     // world "up" in view space, for snow on upward faces
   };
   const FOG_GLSL = `
     uniform vec3 uFogColor; uniform float uFogNear; uniform float uFogFar;
     vec3 applyFog(vec3 c, float dist) { return mix(c, uFogColor, 1.0 - exp(-max(dist - uFogNear, 0.0) / uFogFar)); }
   `;
 
+  // Per texture: R = how much snow settles on its upward faces, G = hidden in winter (leaves, grass, flowers, crops).
+  function makeWinterMask() {
+    const n = 256, data = new Uint8Array(n * 4); // one texel per texture layer
+    const set = (name, snow, hide) => { const i = TI[name]; if (i === undefined) return; data[i * 4] = snow; data[i * 4 + 1] = hide ? 255 : 0; };
+    for (const r of ['roof_red', 'roof_green', 'roof_blue', 'roof_gray', 'roof_brown', 'flat_roof', 'dome_green', 'soil', 'path_dirt', 'gravel', 'sand']) set(r, 255);
+    set('road_dirt', 230); set('road_gravel', 220); set('road_asphalt', 170); set('pad_concrete', 210); set('paint', 140);
+    set('pine_core', 140); set('leaf_pine', 120);
+    for (const h of ['leaf_broad', 'leaf_birch', 'leaf_willow', 'foliage', 'birch_foliage', 'grass_plant', 'dry_plant', 'flower_blue', 'flower_white', 'flower_yellow', 'crop']) set(h, 0, true);
+    const tex = new THREE.DataTexture(data, n, 1, THREE.RGBAFormat);
+    tex.magFilter = tex.minFilter = THREE.NearestFilter;
+    tex.needsUpdate = true;
+    return tex;
+  }
   let voxelMat, waterMat, entityMat, glassMat, farMat, groundMat, tilesTex;
   function initMaterials(anisotropy) {
     tilesTex = G.blocks.makeTextureArray(anisotropy);
     voxelMat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
       side: THREE.DoubleSide,
-      uniforms: Object.assign({ uTiles: { value: tilesTex } }, U),
+      uniforms: Object.assign({ uTiles: { value: tilesTex }, uMask: { value: makeWinterMask() } }, U),
       vertexShader: `
         in vec2 aUv; in vec2 aData;
         out vec2 vUv; flat out float vLayer; out float vLight; out vec3 vView;
@@ -41,14 +56,23 @@
         }`,
       fragmentShader: `
         precision highp sampler2DArray;
-        uniform sampler2DArray uTiles; uniform vec3 uSun;
+        uniform sampler2DArray uTiles; uniform vec3 uSun; uniform sampler2D uMask; uniform float uSnow; uniform vec3 uUpView;
         ${FOG_GLSL}
         in vec2 vUv; flat in float vLayer; in float vLight; in vec3 vView;
         out vec4 fragColor;
         void main() {
           vec4 t = texture(uTiles, vec3(vUv, vLayer));
           if (t.a < 0.5) discard;
-          fragColor = vec4(applyFog(t.rgb * vLight * uSun, length(vView)), 1.0);
+          vec3 col = t.rgb * vLight;
+          if (uSnow > 0.0) {
+            vec2 m = texelFetch(uMask, ivec2(int(vLayer + 0.5), 0), 0).rg;
+            if (uSnow > 0.5 && m.g > 0.5) discard;          // bare trees, no grass or flowers under snow
+            vec3 nrm = normalize(cross(dFdx(vView), dFdy(vView)));
+            float up = smoothstep(0.55, 0.85, abs(dot(nrm, uUpView)));
+            float snow = m.r * uSnow * up;
+            col = mix(col, vec3(0.9, 0.93, 0.97) * (0.88 + 0.12 * t.r) * vLight, snow);
+          }
+          fragColor = vec4(applyFog(col * uSun, length(vView)), 1.0);
         }`,
     });
     waterMat = new THREE.ShaderMaterial({
@@ -68,7 +92,7 @@
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
-        uniform vec3 uSun; uniform float uTime;
+        uniform vec3 uSun; uniform float uTime; uniform float uSnow;
         ${FOG_GLSL}
         in vec3 vW; in float vDist;
         out vec4 fragColor;
@@ -76,7 +100,8 @@
           vec2 p = vW.xz;
           float n = sin(p.x * 0.9 + uTime * 0.9) + sin(p.y * 0.7 - uTime * 0.7) + sin((p.x + p.y) * 0.4 + uTime * 0.5);
           vec3 c = mix(vec3(0.20, 0.36, 0.44), vec3(0.36, 0.54, 0.62), n * 0.14 + 0.5);
-          fragColor = vec4(applyFog(c * uSun, vDist), 0.92);
+          c = mix(c, vec3(0.8, 0.87, 0.92) + 0.03 * sin(p.x * 0.3 + p.y * 0.2), uSnow * 0.85); // ice in winter
+          fragColor = vec4(applyFog(c * uSun, vDist), mix(0.92, 1.0, uSnow));
         }`,
     });
     entityMat = new THREE.ShaderMaterial({
@@ -258,6 +283,21 @@
       for (const z of [Z0 + 0.3, Z1 - 0.3]) tri([X0, y, z, X0, 0, 0.8], [X1, y, z, X1, 0, 0.8], [xm, y + rise, z, xm, rise, 0.8], o.wallT);
     }
     quad([X0, y - 0.01, Z0, 0, 0, 0.5], [X1, y - 0.01, Z0, X1 - X0, 0, 0.5], [X1, y - 0.01, Z1, X1 - X0, Z1 - Z0, 0.5], [X0, y - 0.01, Z1, 0, Z1 - Z0, 0.5], TI.planks);
+    if (o.gableWindows) {
+      // Two narrow attic windows in the chosen gable, just outside its face.
+      const min = o.gableWindows === 'min';
+      for (const off of [-0.5, 0.5]) {
+        const y0 = y + 0.5, y1 = y + Math.min(rise - 0.6, 1.9), hw = 0.2;
+        if (o.ridge === 'x') {
+          const gx = (min ? X0 + 0.3 - 0.04 : X1 - 0.3 + 0.04), zc = (Z0 + Z1) / 2 + off;
+          quad([gx, y0, zc - hw, 0, 0, 0.85], [gx, y0, zc + hw, 1, 0, 0.85], [gx, y1, zc + hw, 1, 1, 0.85], [gx, y1, zc - hw, 0, 1, 0.85], TI.win_plaster);
+        } else {
+          const gz = (min ? Z0 + 0.3 - 0.04 : Z1 - 0.3 + 0.04), xc = (X0 + X1) / 2 + off;
+          quad([xc - hw, y0, gz, 0, 0, 0.85], [xc + hw, y0, gz, 1, 0, 0.85], [xc + hw, y1, gz, 1, 1, 0.85], [xc - hw, y1, gz, 0, 1, 0.85], TI.win_plaster);
+        }
+      }
+    }
+    if (o.pipe) emitPrism(o.pipe.x, o.pipe.z, 0.13, 0.12, o.y + rise * 0.3, o.y + rise + o.pipe.h * 0.5, 8, TI.roof_brown, ox, oy, oz);
   }
 
   // ---------- trees: tapered trunks, a few branches, and crowns of crossed leaf cards ----------
@@ -295,7 +335,7 @@
     const type = t.type || (t.birch ? 'birch' : 'broad');
     if (type === 'pine') {
       emitPrism(x, z, 0.24, 0.07, y, y + h * 0.97, 6, TI.bark, 0, 0, 0);
-      emitPrism(x, z, 1.35, 0.05, y + h * 0.28, y + h, 6, TI.foliage, 0, 0, 0);
+      emitPrism(x, z, 1.35, 0.05, y + h * 0.28, y + h, 6, TI.pine_core, 0, 0, 0);
       const ch = h * 0.78, cy = y + h * 0.24 + ch / 2;
       emitCard(x, cy, z, 3.9, ch, R(1) * 3.14, 0, TI.leaf_pine, 0.7, 1);
       emitCard(x, cy, z, 3.9, ch, R(1) * 3.14 + 0.785, 0, TI.leaf_pine, 0.65, 0.95);
@@ -573,7 +613,7 @@
         }`,
       fragmentShader: `
         precision highp sampler2DArray;
-        uniform sampler2DArray uTiles; uniform sampler2D uMap; uniform vec4 uBounds; uniform vec4 uPlay; uniform vec3 uSun; uniform vec3 uTint; uniform float uLayer;
+        uniform sampler2DArray uTiles; uniform sampler2D uMap; uniform vec4 uBounds; uniform vec4 uPlay; uniform vec3 uSun; uniform vec3 uTint; uniform float uLayer; uniform float uSnow;
         ${FOG_GLSL}
         in vec3 vW;
         out vec4 fragColor;
@@ -589,6 +629,7 @@
           float mid = texture(uTiles, vec3(vW.zx * 0.11, uLayer)).r;
           float broad = texture(uTiles, vec3(vW.xz * 0.0083, uLayer)).g;
           vec3 c = base * uTint * (0.74 + 0.52 * fine) * (0.86 + 0.28 * mid) * (0.86 + 0.28 * broad);
+          c = mix(c, vec3(0.9, 0.93, 0.97) * (0.9 + 0.1 * fine) * (0.95 + 0.06 * broad), uSnow * 0.94);
           fragColor = vec4(applyFog(c * uSun, vDist), 1.0);
         }`,
     });
@@ -739,14 +780,15 @@
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
-        uniform vec2 uHoleC; uniform float uHoleR; uniform vec3 uSun;
+        uniform vec2 uHoleC; uniform float uHoleR; uniform vec3 uSun; uniform float uSnow;
         ${FOG_GLSL}
         in vec3 vW; in vec3 vC; in float vDist;
         out vec4 fragColor;
         void main() {
           vec2 d = vW.xz - uHoleC;
           if (dot(d, d) < uHoleR * uHoleR) discard;
-          fragColor = vec4(applyFog(vC * uSun, vDist), 1.0);
+          vec3 c = mix(vC, vec3(min(1.0, dot(vC, vec3(0.333)) * 1.5)), uSnow * 0.45);
+          fragColor = vec4(applyFog(c * uSun, vDist), 1.0);
         }`,
     });
     const positions = [], colors = [], idx = [];
@@ -826,12 +868,14 @@
         void main() { vC = aColor; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
       fragmentShader: `
         precision highp sampler2DArray;
-        uniform sampler2DArray uTiles; uniform float uLayer; uniform vec3 uSun; uniform vec3 uTint;
+        uniform sampler2DArray uTiles; uniform float uLayer; uniform vec3 uSun; uniform vec3 uTint; uniform float uSnow;
         ${FOG_GLSL}
         in vec3 vC; in vec3 vW; out vec4 fragColor;
         void main() {
           float broad = texture(uTiles, vec3(vW.xz * 0.0083, uLayer)).g, mid = texture(uTiles, vec3(vW.zx * 0.11, uLayer)).r;
           vec3 c = vC * uTint * (0.86 + 0.28 * broad) * (0.9 + 0.2 * mid);
+          float lum = dot(vC, vec3(0.333));
+          c = mix(c, vec3(min(1.0, lum * 1.9)) * vec3(0.95, 0.97, 1.0) * (0.92 + 0.1 * broad), uSnow * 0.8);
           fragColor = vec4(applyFog(c * uSun, length(vW - cameraPosition)), 1.0);
         }`,
     });
